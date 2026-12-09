@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 36" fill="none" role="img" aria-label="STALWART">
+  <defs>
+    <linearGradient id="stPlat" x1="0" y1="0" x2="248" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fbff"/>
+      <stop offset="55%" stop-color="#d5e1f2"/>
+      <stop offset="100%" stop-color="#8da9d4"/>
+    </linearGradient>
+    <linearGradient id="stHexAccent" x1="0" y1="34" x2="248" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3dd68c"/>
+      <stop offset="50%" stop-color="#5b9cf6"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+  <!-- S -->
+  <path fill="url(#stPlat)" d="M 6 4 L 24 4 L 26 7 L 26 11 L 10 11 L 8 13 L 8 15 L 22 15 L 26 19 L 26 28 L 22 32 L 4 32 L 2 29 L 2 25 L 18 25 L 20 23 L 20 20 L 6 20 L 2 16 L 2 8 Z"/>
+  <!-- T -->
+  <path fill="url(#stPlat)" d="M 33 4 L 53 4 L 55 7 L 55 10 L 46 10 L 46 32 L 40 32 L 40 10 L 31 10 L 31 7 Z"/>
+  <!-- A (chevron-notched crossbar echoing Stalwart hex) -->
+  <path fill="url(#stPlat)" fill-rule="evenodd" d="M 69 4 L 76 4 L 86 32 L 79 32 L 76 23 L 72.5 20 L 69 23 L 66 32 L 59 32 Z M 72.5 10 L 69.5 18 L 72.5 16 L 75.5 18 Z"/>
+  <!-- L -->
+  <path fill="url(#stPlat)" d="M 91 4 L 97 4 L 97 26 L 113 26 L 110 32 L 94 32 L 91 29 Z"/>
+  <!-- W -->
+  <path fill="url(#stPlat)" d="M 117 4 L 123 4 L 127.5 22 L 133 8 L 139 8 L 144.5 22 L 149 4 L 155 4 L 148 32 L 141.5 32 L 136 16 L 130.5 32 L 124 32 Z"/>
+  <!-- A -->
+  <path fill="url(#stPlat)" fill-rule="evenodd" d="M 169 4 L 176 4 L 186 32 L 179 32 L 176 23 L 172.5 20 L 169 23 L 166 32 L 159 32 Z M 172.5 10 L 169.5 18 L 172.5 16 L 175.5 18 Z"/>
+  <!-- R -->
+  <path fill="url(#stPlat)" fill-rule="evenodd" d="M 191 4 L 211 4 L 216 9 L 216 16 L 211 20 L 216 32 L 209.5 32 L 205 21 L 197 21 L 197 32 L 191 32 Z M 197 10 L 197 15 L 209 15 L 210 13.5 L 210 11.5 L 209 10 Z"/>
+  <!-- T -->
+  <path fill="url(#stPlat)" d="M 222 4 L 242 4 L 244 7 L 244 10 L 235 10 L 235 32 L 229 32 L 229 10 L 220 10 L 220 7 Z"/>
+  <path fill="url(#stHexAccent)" d="M 2 34 L 246 34 L 244 35.6 L 4 35.6 Z" opacity="0.85"/>
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 172 42" fill="none" role="img" aria-label="Corset">
+  <defs>
+    <linearGradient id="crGold" x1="0" y1="4" x2="170" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff0cc"/>
+      <stop offset="48%" stop-color="#f1b467"/>
+      <stop offset="100%" stop-color="#d96b78"/>
+    </linearGradient>
+    <linearGradient id="crLace" x1="46" y1="22" x2="56" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff8fa0"/>
+      <stop offset="100%" stop-color="#b8324c"/>
+    </linearGradient>
+  </defs>
+  <!-- Sculpted C -->
+  <path fill="url(#crGold)" d="M 32 11 C 28 6, 23 4, 17 4 C 8 4, 3 12, 3 21 C 3 30, 8 38, 17 38 C 23 38, 28 36, 32 31 L 28 28 C 25 32, 22 33.5, 18 33.5 C 12 33.5, 9.5 28, 9.5 21 C 9.5 14, 12 8.5, 18 8.5 C 22 8.5, 25 10, 27 13 Z"/>
+  <path fill="url(#crGold)" d="M 27.5 6 L 32 5 L 32 13 L 28 13 Z"/>
+  <!-- Waisted o with crossed corset lace stitch inside counter -->
+  <path fill="url(#crGold)" fill-rule="evenodd" d="M 51 14 C 43 14, 38 19.5, 38 26 C 38 32.5, 43 38, 51 38 C 59 38, 64 32.5, 64 26 C 64 19.5, 59 14, 51 14 Z M 51 18 C 54.5 18, 57.5 21.5, 57.5 26 C 57.5 30.5, 54.5 34, 51 34 C 47.5 34, 44.5 30.5, 44.5 26 C 44.5 21.5, 47.5 18, 51 18 Z"/>
+  <path stroke="url(#crLace)" stroke-width="1.8" stroke-linecap="round" d="M 48 23.2 L 54 28.8 M 54 23.2 L 48 28.8"/>
+  <!-- Couture serif r -->
+  <path fill="url(#crGold)" d="M 69 15 L 75 14.5 L 75 19 C 77.5 15.5, 81 14, 85 14 C 86.5 14, 88 14.5, 89 15.5 L 87 20 C 86 19, 84.5 18.8, 83 18.8 C 78.5 18.8, 76 22, 76 27 L 76 34.5 L 79 35.5 L 79 37.8 L 67 37.8 L 67 35.5 L 70 34.5 L 70 18 L 67.5 17.5 Z"/>
+  <!-- Waisted s -->
+  <path fill="url(#crGold)" d="M 111 19 C 109 16, 106 14, 101 14 C 95 14, 91.5 17.2, 91.5 21 C 91.5 25, 95 27, 100.5 28 C 105.5 29, 108 30, 108 32 C 108 33.8, 105.5 34.8, 102 34.8 C 98 34.8, 95 33, 93 30.5 L 90.5 33.5 C 93 36.5, 97 38.2, 102.5 38.2 C 109 38.2, 113.5 35, 113.5 30.8 C 113.5 26.5, 109.5 24.5, 103.5 23.5 C 99 22.8, 97 21.8, 97 20 C 97 18.4, 99 17.3, 102 17.3 C 105 17.3, 107.2 18.8, 108.5 21 Z"/>
+  <!-- Sculpted e -->
+  <path fill="url(#crGold)" fill-rule="evenodd" d="M 142.5 27 L 142.5 25 C 142.5 18.2, 137.8 14, 130.8 14 C 123 14, 118 19.5, 118 26.2 C 118 33.2, 123 38.2, 131 38.2 C 136.5 38.2, 140 36, 142 32.5 L 138.5 30.2 C 136.8 32.8, 134.5 34.2, 131.2 34.2 C 126.5 34.2, 124 31.2, 123.8 27 Z M 124 23.5 C 124.8 19.8, 127.5 17.8, 130.8 17.8 C 134 17.8, 136.5 20, 136.8 23.5 Z"/>
+  <!-- High-waisted flared t -->
+  <path fill="url(#crGold)" d="M 152 7 L 158 6 L 158 14.5 L 165.5 14.5 L 165.5 18.5 L 158 18.5 L 158 30.8 C 158 33.2, 159.2 34.2, 161.8 34.2 C 163.2 34.2, 164.5 33.8, 165.8 33 L 167 36.2 C 165 37.5, 162.5 38.2, 159.5 38.2 C 154 38.2, 152 35, 152 30.2 L 152 18.5 L 147 18.5 L 147 14.5 L 152 14.5 Z"/>
+</svg>

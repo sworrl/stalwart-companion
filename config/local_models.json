@@ -1,0 +1,21 @@
+{
+  "detected_gpu": "Auto-detected at setup",
+  "detected_vram_mib": 0,
+  "active_tier": "auto",
+  "ollama_env": {
+    "OLLAMA_CONTEXT_LENGTH": 16384,
+    "OLLAMA_FLASH_ATTENTION": 1,
+    "OLLAMA_KV_CACHE_TYPE": "q8_0"
+  },
+  "active_models": {
+    "heavy": "hf.co/bartowski/orcarouter_Qwen3.8-27B-Uncensored-GGUF:Q4_K_M",
+    "fast": "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M"
+  },
+  "allowed_models": [
+    "hf.co/bartowski/orcarouter_Qwen3.8-27B-Uncensored-GGUF:Q4_K_M",
+    "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M"
+  ],
+  "notes": [
+    "GPU tier and installed model selection are detected automatically during setup based on available VRAM/RAM."
+  ]
+}

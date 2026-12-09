@@ -1,0 +1,54 @@
+# Build outputs & binaries
+dist/
+bin/
+stalwart-rust/target/
+*.exe
+*.dll
+*.pdb
+
+# Local runtime state, databases, operator profile & logs
+state/
+config/backups/
+config/stalwart_memory.json
+internal/
+ops/
+sandbox/
+.stalwart/
+*.log
+*.tmp
+.env
+sign.json
+
+# Scratch / operator artifacts
+campaign-murdoch/
+*_leaks/
+FoxNews_*.md
+filepage.html
+headers.txt
+of_subs.txt
+subs.txt
+system_binaries.txt
+tools_inventory.txt
+tool_locations.txt
+
+# Python & UI dev artifacts
+corset-ui/.venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+corset-ui/preview-*.png
+
+# Exclude personal imported/learned skills by default; allow native OSS skills
+skills/*
+!skills/anon-tools/
+!skills/assemview/
+!skills/constraint-driven-development/
+!skills/corset-self-evolution/
+!skills/gguf-model-security/
+!skills/idea-refine/
+!skills/performance-optimization/
+!skills/rea-analysis-optimization/
+!skills/rea-ci-tests-audit/
+!skills/reverse-engineer-anything/
+!skills/security-and-hardening/

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="color-scheme" content="dark light">
+  <title>Stalwart Corset · coding agent</title>
+  <link rel="icon" href="assets/corset-v2-32.png?v=20261201-1">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta name="theme-color" content="#0f1117">
+  <link rel="stylesheet" href="styles.css?v=20261201-1">
+</head>
+<body>
+  <a class="skip-link" href="#stage">Skip to workspace</a>
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/><path d="M8 9h8M8 13h5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.7 3.6 5.7 3.6 9s-1.2 6.3-3.6 9c-2.4-2.7-3.6-5.7-3.6-9S9.6 5.7 12 3z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-file-code" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M10 12l-2 2 2 2M14 12l2 2-2 2"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-4h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6V3h4v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M8 12h4a6 6 0 0 0 6-6"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L4 17l3 3 5.5-5.5a4 4 0 0 0 5.2-5.2l-2.8 2.8-2.5-.5-.5-2.5z"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><path d="M7 3v18M17 3v18M3 8h8M3 16h8M13 12h8"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-4-4L7 20"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 12h12a3 3 0 0 1 0 6h-4"/><path d="m9 15-3 3 3 3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2"/><path d="M3 9h18l-2 10H5z"/></symbol>
+    <symbol id="i-git-commit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M3 12h5M16 12h5"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24"><path d="M8 9h8v5a4 4 0 0 1-8 0zM12 5v4M8 12H4M20 12h-4M8 16l-3 3M16 16l3 3M8 8 6 6M16 8l2-2"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-robot" viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="12" rx="3"/><path d="M12 4v3M9 12h.01M15 12h.01M9 16h6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 17h.01"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h6M14 6h6M4 12h10M18 12h2M4 18h3M11 18h9"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+    <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M14 8l4 4-4 4M8 12h10"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+    <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9.5 4a3.5 3.5 0 0 0-3.3 4.7A3.8 3.8 0 0 0 4.5 12a3.8 3.8 0 0 0 1.9 3.3A3.5 3.5 0 0 0 9.8 20H11V4z"/><path d="M14.5 4a3.5 3.5 0 0 1 3.3 4.7A3.8 3.8 0 0 1 19.5 12a3.8 3.8 0 0 1-1.9 3.3A3.5 3.5 0 0 1 14.2 20H13V4z"/><path d="M9 9.5h2M13 9.5h2M8.5 14h2.5M13 14h2.5"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.4-6 4.2 12 2.4-6H21"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-gamepad" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="19" height="11" rx="5.5"/><path d="M8.5 10v4M6.5 12h4"/><circle cx="15.2" cy="10.8" r="1.1" fill="currentColor" stroke="none"/><circle cx="17.6" cy="13.2" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+
+<div class="app" id="app">
+  <div class="liquid-brain-layer" id="liquidBrainLayer" aria-hidden="true">
+    <canvas id="liquidBrainCanvas"></canvas>
+    <div class="liquid-caustic-veil"></div>
+    <div class="liquid-synapse-rim"></div>
+  </div>
+  <div class="app-glow"></div>
+
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <button class="titlebar-button" data-action="toggle-sidebar" title="Toggle sidebar">
+        <svg class="icon"><use href="#i-panel-left"/></svg>
+      </button>
+      <nav class="menubar" aria-label="Application menu">
+        <button data-menu="application">Application</button>
+        <button data-menu="edit">Edit</button>
+        <button data-menu="view">View</button>
+        <button data-menu="window">Window</button>
+        <button data-menu="help">Help</button>
+      </nav>
+      <button class="workspace-crumb" data-action="workspace-menu">
+        <span class="workspace-dot"></span>
+        <span class="workspace-name" id="workspaceName">corset</span>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-branch" id="branchName">approval-gate</span>
+        <svg class="icon chevron"><use href="#i-chevron-down"/></svg>
+      </button>
+      <div class="neural-cortex-mount" id="neuralCortexMount"></div>
+    </div>
+    <div class="titlebar-center" id="topHardwareMount"></div>
+    <div class="titlebar-right">
+      <button class="tray-pill gamemode-pill" id="gameModePill" data-action="toggle-gamemode" title="1-Click Gaming Mode: Unload all Ollama models from RTX 5090 VRAM &amp; pause background agent threads">
+        <span class="tray-pill-dot" id="gameModeDot"></span>
+        <svg class="icon sm" aria-hidden="true"><use href="#i-gamepad"/></svg>
+        <span id="gameModeText">Game Mode</span>
+      </button>
+      <button class="tray-pill" data-action="minimize-to-tray" title="Background Service &amp; System Tray Active — Click to hide window to System Tray">
+        <span class="tray-pill-dot"></span>
+        <span>Service · Tray</span>
+      </button>
+      <button class="titlebar-button command-trigger" data-action="palette" title="Command palette">
+        <svg class="icon"><use href="#i-search"/></svg>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <button class="titlebar-button" data-action="toggle-theme" title="Toggle theme" id="themeButton">
+        <svg class="icon" id="themeIcon"><use href="#i-moon"/></svg>
+      </button>
+      <div class="window-controls">
+        <button data-action="window-minimize" title="Minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button data-action="window-maximize" title="Maximize"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button>
+        <button data-action="window-close" class="close" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <aside class="sidebar" id="sidebar"></aside><div class="splitter splitter-v" id="sidebarSplitter" data-resize="sidebar" title="Drag to resize sidebar (double-click to reset)"></div>
+    <main class="stage" id="stage" tabindex="-1"></main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <button class="status-item" data-action="branch-menu">
+        <svg class="icon"><use href="#i-branch"/></svg>
+        <span id="statusBranch">approval-gate</span>
+      </button>
+      <span class="status-sep"></span>
+      <span class="status-item status-synced"><svg class="icon"><use href="#i-refresh"/></svg> Synced</span>
+      <span class="status-item status-problems"><svg class="icon"><use href="#i-check-circle"/></svg> 0 problems</span>
+    </div>
+    <div class="status-center" id="statusCenter">
+      <span class="pulse-dot"></span>
+      <span id="statusCenterText">Waiting for your approval</span>
+      <button class="status-item link-state unknown" id="linkState" data-action="retry-link" title="Harness link">
+        <span class="link-dot"></span><span id="linkStateText">LINK…</span>
+      </button>
+    </div>
+    <div class="status-right">
+      <button class="status-item setup-chip" id="setupStatusChip" data-action="open-setup-modal" title="Animated Prerequisite Readiness & Model Pull Status">Setup</button>
+      <button class="status-item privacy-chip is-clandestine" id="privacyStatusChip" data-action="open-privacy-modal" title="Proton VPN / Tor Fail-Closed Routing & Zero-Trace Policy">Proton/Tor</button>
+      <button class="status-item mux-chip" id="muxStatusChip" data-action="open-mux-modal" title="VPN / Tor / Ephemeral Browser Multiplexer">Mux 0</button>
+      <button class="status-item chroma-status" id="chromaStatusChip" data-action="chroma-inspect" title="Living 24-Bit Complementary Chroma Engine">
+        <span class="chroma-swatch-pair"><span class="chroma-dot chroma-dot-a" id="chromaDotA"></span><span class="chroma-dot chroma-dot-b" id="chromaDotB"></span></span>
+        <span id="chromaStatusText">Chroma</span>
+      </button>
+      <button class="status-item ui-update-chip" id="uiUpdateChip" data-action="apply-ui-update" hidden>Update ready · Apply</button>
+      <button class="status-item nebula-status" id="nebulaStatus" data-action="nebula-toggle" title="Nebula · crystal voice I/O">
+        <span class="nebula-status-dot"></span><span>Nebula</span>
+      </button>
+      <span class="status-item" id="statusCursor">Ln 42, Col 8</span>
+      <span class="status-item" id="statusLanguage">TypeScript</span>
+      <span class="status-item" id="statusEncoding">UTF-8</span>
+      <span class="status-item status-model-item"><span class="model-dot small"></span><span id="statusModel">Stalwart 1</span></span>
+      <span class="status-item" id="statusTokens">8.4k</span>
+    </div>
+  </footer>
+</div>
+
+<div class="boot-splash" id="bootSplash">
+  <div class="boot-card">
+    <div class="boot-emblem-wrap">
+      <div class="boot-ring boot-ring-outer"></div>
+      <div class="boot-ring boot-ring-inner"></div>
+      <img class="boot-emblem" src="assets/corset-v2-128.png?v=20261128-10" alt="Corset">
+      <img class="boot-seal" src="assets/stalwart-64.png?v=20261128-10" alt="Stalwart">
+    </div>
+    <div class="boot-kicker">FALCON TECHNIX · AUTONOMOUS AI ENGINEERING</div>
+    <div class="brand-bespoke-badge boot-brand-badge" aria-label="Stalwart Corset">
+      <img class="wm-stalwart" src="assets/brand-stalwart-wordmark.svg?v=20261128-10" alt="Stalwart">
+      <img class="badge-icon badge-icon-stalwart" src="assets/stalwart-128.png?v=20261128-10" alt="Stalwart Icon">
+      <span class="badge-sep" aria-hidden="true"></span>
+      <img class="wm-corset" src="assets/brand-corset-wordmark.svg?v=20261128-10" alt="Corset">
+      <img class="badge-icon badge-icon-corset" src="assets/corset-v2-128.png?v=20261128-10" alt="Corset Icon">
+    </div>
+    <div class="boot-sub">v2.5.0 · Native Rust &amp; Local Abliterated Harness</div>
+    <div class="boot-progress-wrap">
+      <div class="boot-progress-meta">
+        <span id="bootStageLabel">Initializing Falcon Technix Kernel…</span>
+        <span id="bootStagePct">12%</span>
+      </div>
+      <div class="boot-progress-track"><span id="bootProgressFill" style="width:12%"></span></div>
+    </div>
+    <div class="boot-steps" id="bootSteps">
+      <div class="boot-step is-active" id="bootStep0"><span class="boot-step-dot"></span><span class="boot-step-name">Falcon Technix Authenticode Kernel · Native Rust Engine</span><span class="boot-step-tag">VERIFYING</span></div>
+      <div class="boot-step" id="bootStep1"><span class="boot-step-dot"></span><span class="boot-step-name">Windows System Tray &amp; Persistent Background Service (127.0.0.1:4173)</span><span class="boot-step-tag">QUEUED</span></div>
+      <div class="boot-step" id="bootStep2"><span class="boot-step-dot"></span><span class="boot-step-name">Local GPU / CPU Accelerator · Ollama Loopback Router</span><span class="boot-step-tag">QUEUED</span></div>
+      <div class="boot-step" id="bootStep3"><span class="boot-step-dot"></span><span class="boot-step-name">Optional NPU · Tor &amp; Privacy Shield</span><span class="boot-step-tag">QUEUED</span></div>
+      <div class="boot-step" id="bootStep4"><span class="boot-step-dot"></span><span class="boot-step-name">Autonomous Self-Evolution Daemon &amp; Live Hot-Swap UI Armed</span><span class="boot-step-tag">QUEUED</span></div>
+    </div>
+    <div class="boot-footer">License: <strong>GNU AGPL-3.0</strong> · Zero-Console Native Subsystem</div>
+  </div>
+</div>
+
+<div class="boot-splash prereq-modal is-hidden" id="prereqSetupModal" aria-hidden="true">
+  <div class="boot-card prereq-card">
+    <div class="boot-emblem-wrap">
+      <div class="boot-ring boot-ring-outer"></div>
+      <div class="boot-ring boot-ring-inner"></div>
+      <img class="boot-emblem" src="assets/corset-v2-128.png?v=20261128-10" alt="Corset">
+      <img class="boot-seal" src="assets/stalwart-64.png?v=20261128-10" alt="Stalwart">
+    </div>
+    <div class="boot-kicker">SUBSYSTEM PREREQUISITE READINESS</div>
+    <h2 class="boot-title">Corset <span>Setup</span></h2>
+    <div class="boot-sub" id="prereqSubTitle">Checking Native Rust Engine subsystems and chat readiness…</div>
+    <div class="prereq-chat-banner" id="prereqChatBanner">Checking whether Corset fast chat is ready…</div>
+    <div class="boot-progress-wrap">
+      <div class="boot-progress-meta">
+        <span id="prereqStageLabel">Initializing…</span>
+        <span id="prereqStagePct">0%</span>
+      </div>
+      <div class="boot-progress-track"><span id="prereqProgressFill" style="width:0%"></span></div>
+    </div>
+    <div class="boot-steps" id="prereqComponentsList"></div>
+    <div class="prereq-actions">
+      <button type="button" class="btn" id="prereqRunBtn" data-action="run-prereq-setup">Install Missing Prerequisites</button>
+      <button type="button" class="btn" id="prereqProfileBtn" data-action="operator-profile">Personalize Profile (Optional)</button>
+      <button type="button" class="btn btn-primary" id="prereqChatNowBtn" data-action="close-setup-modal">Start Talking to Corset</button>
+    </div>
+  </div>
+</div>
+
+<div id="overlayRoot"></div>
+<div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+<script>
+  setTimeout(function () {
+    var sp = document.getElementById('bootSplash');
+    if (sp && !sp.classList.contains('is-hidden')) {
+      sp.classList.add('is-complete');
+      setTimeout(function () { sp.classList.add('is-hidden'); }, 300);
+    }
+  }, 1800);
+</script>
+<script src="airframes.js?v=20261201-1" defer></script>
+<script src="app.js?v=20261201-1" defer></script>
+
+</body>
+</html>
