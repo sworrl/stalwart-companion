@@ -4,6 +4,7 @@ members = [
     "crates/stalwart-gguf",
     "crates/stalwart-core",
     "crates/stalwart-server",
+    "crates/stalwart-updater",
 ]
 
 [workspace.package]

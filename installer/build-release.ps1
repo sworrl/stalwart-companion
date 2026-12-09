@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = "2.5.2"
+  [string]$Version = "2.5.3"
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,6 +22,16 @@ if (-not $RustExe) {
   throw "stalwart-server.exe release binary not found. Run cargo build --release first."
 }
 
+$UpdaterExe = @(
+  (Join-Path $env:LOCALAPPDATA "stalwart-rust-target\release\stalwart-updater.exe"),
+  (Join-Path $RepoRoot "stalwart-rust\target\release\stalwart-updater.exe"),
+  (Join-Path $LiveDir "Stalwart-Corset-Updater.exe")
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if (-not $UpdaterExe) {
+  throw "stalwart-updater.exe release binary not found. Run cargo build --release -p stalwart-server -p stalwart-updater first."
+}
+
 $PkgName = "Stalwart-Corset-v$Version-win64"
 $DistRoot = Join-Path $RepoRoot "dist"
 $StageDir = Join-Path $DistRoot $PkgName
@@ -32,6 +42,9 @@ if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 Copy-Item $RustExe (Join-Path $StageDir "stalwart-rust-server.exe") -Force
+Copy-Item $UpdaterExe (Join-Path $StageDir "Stalwart-Corset-Updater.exe") -Force
+$StandaloneUpdaterOut = Join-Path $DistRoot "Stalwart-Corset-Updater.exe"
+Copy-Item $UpdaterExe $StandaloneUpdaterOut -Force
 Copy-Item (Join-Path $RepoRoot "installer\install-stalwart-corset.ps1") (Join-Path $StageDir "install-stalwart-corset.ps1") -Force
 Copy-Item (Join-Path $RepoRoot "installer\installer-ui.html") (Join-Path $StageDir "installer-ui.html") -Force
 if (Test-Path (Join-Path $RepoRoot "LICENSE")) {
@@ -172,9 +185,15 @@ if ($badEntries) {
 }
 
 $hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path (Join-Path $DistRoot "SHA256SUMS.txt") -Value "$hash  $PkgName.zip" -Encoding ASCII
+$updHash = (Get-FileHash $StandaloneUpdaterOut -Algorithm SHA256).Hash.ToLowerInvariant()
+$sumsBody = @(
+  "$hash  $PkgName.zip",
+  "$updHash  Stalwart-Corset-Updater.exe"
+) -join "`n"
+Set-Content -Path (Join-Path $DistRoot "SHA256SUMS.txt") -Value $sumsBody -Encoding ASCII
 
 $item = Get-Item $ZipPath
+$updItem = Get-Item $StandaloneUpdaterOut
 $repoSlug = "sworrl/stalwart-companion"
 $sumsHash = (Get-FileHash (Join-Path $DistRoot "SHA256SUMS.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
 $sumsItem = Get-Item (Join-Path $DistRoot "SHA256SUMS.txt")
@@ -183,13 +202,19 @@ $manifestObj = [ordered]@{
   tag = "v$Version"
   channel = "stable"
   published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-  notes = "Stalwart Corset v$Version Windows x64 release (GNU AGPL-3.0)."
+  notes = "Stalwart Corset v$Version Windows x64 release + unified Installer & Updater (GNU AGPL-3.0)."
   assets = @(
     [ordered]@{
       name = "$PkgName.zip"
       size = [uint64]$item.Length
       url = "https://github.com/$repoSlug/releases/download/v$Version/$PkgName.zip"
       sha256 = $hash
+    },
+    [ordered]@{
+      name = "Stalwart-Corset-Updater.exe"
+      size = [uint64]$updItem.Length
+      url = "https://github.com/$repoSlug/releases/download/v$Version/Stalwart-Corset-Updater.exe"
+      sha256 = $updHash
     },
     [ordered]@{
       name = "SHA256SUMS.txt"

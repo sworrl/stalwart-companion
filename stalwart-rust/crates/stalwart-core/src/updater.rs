@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const STALWART_VERSION: &str = "2.5.2";
+pub const STALWART_VERSION: &str = "2.5.3";
 pub const DEFAULT_UPDATE_FEED_URL: &str =
     "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json";
 pub const GITHUB_LATEST_API_URL: &str =
@@ -511,6 +511,102 @@ async fn fetch_text_any(target: &str) -> Result<String, String> {
     }
 }
 
+/// Fetches and parses a release manifest directly (with GitHub API fallback for `DEFAULT_UPDATE_FEED_URL`).
+pub async fn fetch_latest_manifest(feed_url: &str) -> Result<ReleaseManifestInfo, String> {
+    let feed = if feed_url.trim().is_empty() {
+        DEFAULT_UPDATE_FEED_URL
+    } else {
+        feed_url.trim()
+    };
+    let (resolved_feed, raw) = match fetch_text_any(feed).await {
+        Ok(body) => (feed.to_string(), body),
+        Err(first_err) if feed == DEFAULT_UPDATE_FEED_URL => {
+            let api_body = fetch_text_any(GITHUB_LATEST_API_URL)
+                .await
+                .map_err(|api_err| format!("{first_err}; API fallback: {api_err}"))?;
+            (GITHUB_LATEST_API_URL.to_string(), api_body)
+        }
+        Err(e) => return Err(e),
+    };
+
+    let mut manifest = parse_manifest(&raw)?;
+    let base_dir = resolved_feed
+        .rsplit_once(['/', '\\'])
+        .map(|(d, _)| d)
+        .unwrap_or("");
+    let sep = if resolved_feed.starts_with("http://") || resolved_feed.starts_with("https://") {
+        "/"
+    } else {
+        "\\"
+    };
+    for a in &mut manifest.assets {
+        if !a.url.contains("://") && !a.url.starts_with("\\\\") && !Path::new(&a.url).is_absolute()
+        {
+            if !base_dir.is_empty() {
+                a.url = format!("{base_dir}{sep}{}", a.url);
+            }
+        }
+    }
+    Ok(manifest)
+}
+
+/// Inspects an install root for an installed `stalwart-rust-server.exe` and its recorded version.
+pub fn detect_installed_version(install_dir: &Path) -> Option<String> {
+    let server_exe = install_dir.join("stalwart-rust-server.exe");
+    if !server_exe.is_file() {
+        return None;
+    }
+    let state_path = install_dir
+        .join("state")
+        .join("updater")
+        .join("installed.json");
+    if let Ok(raw) = fs::read_to_string(&state_path) {
+        if let Ok(cfg) = serde_json::from_str::<UpdaterSettings>(&raw) {
+            if !cfg.current_version.trim().is_empty() {
+                return Some(cfg.current_version.trim().to_string());
+            }
+        }
+    }
+    Some("installed".to_string())
+}
+
+/// Launches the standalone `Stalwart-Corset-Updater.exe` GUI (installed next to the app or in repo `dist/`).
+pub fn launch_standalone_updater(repo_dir: &Path) -> Result<String, String> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("Stalwart-Corset-Updater.exe"));
+            candidates.push(dir.join("stalwart-updater.exe"));
+        }
+    }
+    candidates.push(repo_dir.join("Stalwart-Corset-Updater.exe"));
+    candidates.push(repo_dir.join("dist").join("Stalwart-Corset-Updater.exe"));
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(&local)
+                .join("Programs")
+                .join("FalconTechnix")
+                .join("Stalwart")
+                .join("Stalwart-Corset-Updater.exe"),
+        );
+        candidates.push(
+            PathBuf::from(&local)
+                .join("stalwart-rust-target")
+                .join("release")
+                .join("stalwart-updater.exe"),
+        );
+    }
+    let bin = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| "Stalwart-Corset-Updater.exe not found in install directory".to_string())?;
+    let mut cmd = Command::new(&bin);
+    configure_hidden_std(&mut cmd);
+    cmd.spawn()
+        .map_err(|e| format!("Failed to launch {}: {e}", bin.display()))?;
+    Ok(format!("Launched standalone updater ({})", bin.display()))
+}
+
 async fn fetch_and_parse_feed(
     updater_dir: &Path,
     cfg: &UpdaterSettings,
@@ -606,8 +702,13 @@ fn stage_update_helper(
     let helper_dir = updater_dir.join("update-helper");
     fs::create_dir_all(&helper_dir).map_err(|e| e.to_string())?;
     let cur_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let standalone_updater = cur_exe
+        .parent()
+        .map(|d| d.join("Stalwart-Corset-Updater.exe"))
+        .filter(|p| p.is_file());
+    let helper_src = standalone_updater.as_deref().unwrap_or(&cur_exe);
     let helper_exe = helper_dir.join("stalwart-updater.exe");
-    fs::copy(&cur_exe, &helper_exe).map_err(|e| format!("copy helper exe: {e}"))?;
+    fs::copy(helper_src, &helper_exe).map_err(|e| format!("copy helper exe: {e}"))?;
     fs::write(
         updater_dir.join("self-update.txt"),
         format!("{target_version}\n"),
@@ -773,10 +874,16 @@ pub fn maybe_run_apply_update(args: &[String]) -> Option<i32> {
         }
     }
     for extra in [
+        "Stalwart-Corset-Updater.exe",
         "stalwart-window.exe",
         "WebView2Loader.dll",
         "Microsoft.Web.WebView2.Core.dll",
         "Microsoft.Web.WebView2.WinForms.dll",
+        "corset-v2.ico",
+        "stalwart-v2.ico",
+        "stalwart-corset.ico",
+        "corset.ico",
+        "stalwart.ico",
     ] {
         let src_extra = stage_dir.join(extra);
         if src_extra.is_file() {
@@ -811,7 +918,7 @@ pub fn maybe_run_apply_update(args: &[String]) -> Option<i32> {
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     let entries = fs::read_dir(src).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {

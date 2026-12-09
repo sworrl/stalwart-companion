@@ -24,13 +24,15 @@ Model sizes picked automatically during setup:
 
 Two ways to install everything from scratch on a clean Windows machine:
 
-### Option 1: Double-click installer (easiest)
+### Option 1: Standalone Installer & Updater EXE (easiest)
+
+One native Windows app handles first-time install, GPU-matched AI models, Tor/CVE setup, and future updates:
 
 1. Open the [Latest Release](https://github.com/sworrl/stalwart-companion/releases/latest) page.
-2. Click `Install-Stalwart-Corset.bat` to download it.
-3. Double-click the downloaded `Install-Stalwart-Corset.bat` file in your Downloads folder.
+2. Click `Stalwart-Corset-Updater.exe` to download it (you can also use `Install-Stalwart-Corset.bat` on the same page if you prefer a batch wrapper).
+3. Double-click `Stalwart-Corset-Updater.exe` in your Downloads folder.
 4. If Windows pops up a blue **Windows protected your PC** screen (SmartScreen shows this for unsigned open-source downloads), click **More info**, then click **Run anyway**.
-5. Wait for the setup window to finish. It installs the app, Ollama, your local AI model, and Tor, then opens Stalwart Corset for you.
+5. Click **Install Stalwart Corset**. It downloads and SHA-256 checks the package, installs Ollama and your GPU/CPU-matched local models, starts Tor, syncs the CVE index, adds shortcuts, and opens the app. You can keep or re-run the same `Stalwart-Corset-Updater.exe` (or open **Help -> Check for Updates** inside the app) whenever you want to update or repair prerequisites.
 
 ### Option 2: One-line PowerShell install
 
@@ -200,13 +202,14 @@ At startup, `main.rs` also runs three Tokio background loops:
 
 ### Rust Workspace and Module Map
 
-The Cargo workspace in `stalwart-rust/` is organized into three crates:
+The Cargo workspace in `stalwart-rust/` is organized into four crates:
 
 | Crate | Purpose |
 |---|---|
 | `crates/stalwart-gguf` | Binary GGUF header/KV/tensor parser, SHA-256 verification, trailing-payload scanner, Jinja chat template risk audit, and publisher blocklist (`BLOCKLISTED_PUBLISHERS`) |
-| `crates/stalwart-core` | Core subsystems: Ollama client, privacy/Tor manager, network muxer, multi-tier search, anon/OSINT tools, Usenet NNTP/Newznab, CDP browser controller, media pipeline, CVE DB, telemetry, setup, state store, tripwires, hidden process helper |
+| `crates/stalwart-core` | Core subsystems: Ollama client, privacy/Tor manager, network muxer, multi-tier search, anon/OSINT tools, Usenet NNTP/Newznab, CDP browser controller, media pipeline, CVE DB, telemetry, setup, updater, state store, tripwires, hidden process helper |
 | `crates/stalwart-server` | Axum router (`routes.rs`), shared `AppState` (`state.rs`), tool dispatch and prompts (`tools.rs`), multi-phase orchestrator (`orchestrator.rs`), self-tasks (`selftasks.rs`), self-evolution (`evolution.rs`), CLI entry (`main.rs`) |
+| `crates/stalwart-updater` | Standalone unified installer, prerequisite manager, and SHA-256 self-updater (`Stalwart-Corset-Updater.exe`) supporting GUI (`127.0.0.1:0` Edge/Chrome window), unattended `--install` / `--update` / `--prereqs-only` / `--check` CLI flags, and `--apply-update` binary swaps |
 
 Inside `stalwart-core`, modules are split cleanly by job:
 
@@ -283,7 +286,7 @@ Prerequisites: Windows 10/11, Rust toolchain (`cargo`), and Python 3 (for UI syn
 python .\tools\validate_ui.py
 cd stalwart-rust
 cargo test --workspace
-cargo build --release -p stalwart-server
+cargo build --release -p stalwart-server -p stalwart-updater
 cd ..
 powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
 ```

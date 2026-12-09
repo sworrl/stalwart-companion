@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Stalwart Corset · Unified Installer &amp; Updater</title>
+  <style>
+    :root {
+      --bg: #0b080d;
+      --panel: rgba(20, 15, 24, 0.96);
+      --gold: #f1b467;
+      --purple: #a855f7;
+      --green: #10b981;
+      --red: #f87171;
+      --ink: #f6efe9;
+      --muted: #a6959e;
+      --mono: "JetBrains Mono", Consolas, monospace;
+      --sans: "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100%;
+      background: radial-gradient(circle at 30% 18%, #241222 0%, #0b080d 65%);
+      color: var(--ink);
+      font-family: var(--sans);
+      display: grid;
+      place-items: center;
+      padding: 14px;
+    }
+    .card {
+      width: min(630px, 100%);
+      padding: 24px 26px;
+      border-radius: 18px;
+      background: var(--panel);
+      border: 1px solid rgba(241, 180, 103, 0.25);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 50px rgba(168, 85, 247, 0.12);
+    }
+    .head {
+      display: flex; align-items: center; gap: 16px;
+      margin-bottom: 14px;
+    }
+    .emblem-wrap {
+      position: relative; width: 78px; height: 78px;
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .ring-outer, .ring-inner {
+      position: absolute; inset: 0; border-radius: 50%;
+      border: 2px solid transparent;
+    }
+    .ring-outer {
+      border-top-color: var(--gold);
+      border-right-color: rgba(241, 180, 103, 0.35);
+      animation: spin 4.2s linear infinite;
+    }
+    .ring-inner {
+      inset: 7px;
+      border-bottom-color: var(--purple);
+      border-left-color: rgba(168, 85, 247, 0.4);
+      animation: spinRev 2.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes spinRev { to { transform: rotate(-360deg); } }
+    .emblem {
+      width: 52px; height: 52px; border-radius: 12px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
+    }
+    .kicker {
+      font-family: var(--mono); font-size: 10px;
+      letter-spacing: 0.14em; color: var(--gold);
+      margin-bottom: 3px;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    h1 span { color: var(--gold); font-weight: 400; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .mode-pill {
+      margin-left: auto;
+      font-family: var(--mono); font-size: 10.5px;
+      padding: 4px 10px; border-radius: 999px;
+      border: 1px solid rgba(241, 180, 103, 0.4);
+      background: rgba(241, 180, 103, 0.1);
+      color: var(--gold); white-space: nowrap;
+    }
+    .mode-pill.is-update {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.14);
+      color: #86efac;
+    }
+    .info-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+      margin-bottom: 12px;
+    }
+    .info-cell {
+      padding: 8px 10px; border-radius: 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 11.5px;
+    }
+    .info-label {
+      font-family: var(--mono); font-size: 9.5px;
+      letter-spacing: 0.08em; color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .info-val { color: var(--ink); word-break: break-word; }
+    .opts {
+      display: grid; gap: 6px; margin-bottom: 12px;
+    }
+    .opt {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 10px; border-radius: 9px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 12px; cursor: pointer;
+    }
+    .opt input { cursor: pointer; }
+    .opt-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+    .feed-row {
+      display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
+    }
+    .feed-row input {
+      flex: 1; padding: 6px 9px; border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(0, 0, 0, 0.35); color: var(--ink);
+      font-family: var(--mono); font-size: 11px;
+    }
+    .progress-wrap { margin: 10px 0; }
+    .progress-meta {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 5px;
+    }
+    .progress-track {
+      height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--gold), var(--purple));
+      transition: width 0.3s ease;
+    }
+    .steps { display: grid; gap: 5px; margin: 10px 0; }
+    .step {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 10px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid transparent;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .step.is-active { color: var(--ink); border-color: rgba(241, 180, 103, 0.45); }
+    .step.is-done { color: #a7f3d0; }
+    .step.is-err { color: var(--red); border-color: rgba(248, 113, 113, 0.45); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.25); flex-shrink: 0; }
+    .step.is-active .dot { background: var(--gold); }
+    .step.is-done .dot { background: var(--green); }
+    .step.is-err .dot { background: var(--red); }
+    .tag { margin-left: auto; font-family: var(--mono); font-size: 10px; }
+    .log-box {
+      height: 110px; overflow: auto; padding: 8px 10px; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--mono); font-size: 10.5px; line-height: 1.45; color: #d8cfd6;
+      white-space: pre-wrap; margin-bottom: 12px;
+    }
+    .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    button {
+      padding: 8px 15px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 12.5px; cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: default; }
+    button.primary {
+      background: linear-gradient(135deg, #f1b467, #d9823b);
+      color: #150d08; font-weight: 700; border: none;
+    }
+    button.good {
+      background: linear-gradient(135deg, #34d399, #10b981);
+      color: #051610; font-weight: 700; border: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="emblem-wrap">
+        <div class="ring-outer"></div>
+        <div class="ring-inner"></div>
+        <img class="emblem" src="/emblem.png" alt="Stalwart Corset">
+      </div>
+      <div>
+        <div class="kicker">FALCON TECHNIX · GNU AGPL-3.0</div>
+        <h1>Stalwart Corset <span>Installer &amp; Updater</span></h1>
+        <div class="sub" id="subText">Checking hardware and GitHub Releases...</div>
+      </div>
+      <div class="mode-pill" id="modePill">PROBING</div>
+    </div>
+
+    <div class="info-grid">
+      <div class="info-cell">
+        <div class="info-label">INSTALLED / LATEST RELEASE</div>
+        <div class="info-val" id="verCell">Checking...</div>
+      </div>
+      <div class="info-cell">
+        <div class="info-label">GPU / TIER &amp; PREREQS</div>
+        <div class="info-val" id="hwCell">Detecting GPU...</div>
+      </div>
+    </div>
+
+    <div class="opts">
+      <label class="opt">
+        <input type="checkbox" id="optCore" checked>
+        <span>Install or Update Stalwart Corset Core &amp; UI (SHA-256 verified, preserves state/)</span>
+        <span class="opt-meta" id="coreMeta">ZIP</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optPrereqs" checked>
+        <span>Install or Update Ollama (16K context) &amp; pull GPU-matched local AI models</span>
+        <span class="opt-meta" id="ollamaMeta">CHECK</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optTor" checked>
+        <span>Install &amp; start Tor Expert Bundle (127.0.0.1:9050) + sync CVE database</span>
+        <span class="opt-meta" id="torMeta">CHECK</span>
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optShortcuts" checked>
+        <span>Register logon task (FalconTechnixStalwartCorset) &amp; Desktop shortcuts</span>
+        <span class="opt-meta">WIN10/11</span>
+      </label>
+    </div>
+
+    <div class="feed-row">
+      <input id="feedInput" type="text" placeholder="Release feed URL (releases.json or local path)">
+      <button id="checkBtn" type="button">Check Feed</button>
+    </div>
+
+    <div class="progress-wrap">
+      <div class="progress-meta">
+        <span id="stageLabel">Ready</span>
+        <span id="pctLabel">0%</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="pctFill"></div></div>
+    </div>
+
+    <div class="steps" id="stepsRoot"></div>
+    <div class="log-box" id="logBox">Waiting for user action...</div>
+
+    <div class="actions">
+      <button id="quitBtn" type="button">Close</button>
+      <button id="launchBtn" type="button" class="good" hidden>Launch Stalwart Corset</button>
+      <button id="runBtn" type="button" class="primary">Install / Update Now</button>
+    </div>
+  </div>
+
+  <script>
+    let feedEdited = false;
+    const feedEl = document.getElementById('feedInput');
+    feedEl.addEventListener('input', () => { feedEdited = true; });
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function renderState(s) {
+      if (!feedEdited && s.feed_url) feedEl.value = s.feed_url;
+      document.getElementById('subText').textContent = s.install_dir || '';
+      const pill = document.getElementById('modePill');
+      pill.textContent = s.mode_label || 'READY';
+      pill.className = 'mode-pill' + (s.mode === 'update_available' ? ' is-update' : '');
+
+      const instVer = s.installed_version ? ('v' + s.installed_version) : 'Not installed';
+      const latVer = s.latest_version ? ('v' + s.latest_version) : 'Offline / Unknown';
+      const shaHint = s.latest_sha256 ? (' · SHA256 ' + s.latest_sha256.slice(0, 12) + '..') : '';
+      document.getElementById('verCell').textContent = `Installed: ${instVer} | Latest: ${latVer}${shaHint}`;
+      document.getElementById('hwCell').textContent = `${s.gpu_name || 'CPU'} (${(s.gpu_vram_gb || 0).toFixed(1)} GB) -> ${s.fast_model || ''}`;
+      document.getElementById('coreMeta').textContent = s.latest_version ? ('v' + s.latest_version) : 'CORE';
+      document.getElementById('ollamaMeta').textContent = s.ollama_installed ? 'READY' : 'INSTALL';
+      document.getElementById('torMeta').textContent = s.tor_installed ? 'READY' : 'INSTALL';
+
+      document.getElementById('stageLabel').textContent = s.stage_message || 'Ready';
+      const pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
+      document.getElementById('pctLabel').textContent = pct + '%';
+      document.getElementById('pctFill').style.width = pct + '%';
+
+      const stepsRoot = document.getElementById('stepsRoot');
+      stepsRoot.innerHTML = (s.steps || []).map((st) => {
+        const cls = st.status === 'done' ? 'is-done' : st.status === 'active' ? 'is-active' : st.status === 'error' ? 'is-err' : '';
+        return `<div class="step ${cls}"><span class="dot"></span><span>${esc(st.label)}</span><span class="tag">${esc(st.detail || st.status.toUpperCase())}</span></div>`;
+      }).join('');
+
+      const logBox = document.getElementById('logBox');
+      const logs = s.logs || [];
+      logBox.textContent = logs.length ? logs.join('\n') : 'Ready.';
+      logBox.scrollTop = logBox.scrollHeight;
+
+      const runBtn = document.getElementById('runBtn');
+      const checkBtn = document.getElementById('checkBtn');
+      const launchBtn = document.getElementById('launchBtn');
+      runBtn.disabled = !!s.running;
+      checkBtn.disabled = !!s.running;
+      if (s.running) {
+        runBtn.textContent = 'Working...';
+      } else if (s.mode === 'fresh_install') {
+        runBtn.textContent = 'Install Stalwart Corset';
+      } else if (s.mode === 'update_available' && s.latest_version) {
+        runBtn.textContent = 'Update to v' + s.latest_version + ' & Sync Prereqs';
+      } else {
+        runBtn.textContent = 'Repair / Sync Prereqs & Core';
+      }
+      launchBtn.hidden = !(s.done_ok || !!s.installed_version);
+    }
+
+    async function poll() {
+      try {
+        const r = await fetch('/api/state', { cache: 'no-store' });
+        if (r.ok) renderState(await r.json());
+      } catch {}
+    }
+
+    document.getElementById('checkBtn').addEventListener('click', async () => {
+      await fetch('/api/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feed_url: feedEl.value.trim() }),
+      });
+      await poll();
+    });
+
+    document.getElementById('runBtn').addEventListener('click', async () => {
+      await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          install_core: document.getElementById('optCore').checked,
+          install_prereqs: document.getElementById('optPrereqs').checked,
+          install_tor_cve: document.getElementById('optTor').checked,
+          register_shortcuts: document.getElementById('optShortcuts').checked,
+          feed_url: feedEl.value.trim(),
+          launch_after: true,
+        }),
+      });
+      await poll();
+    });
+
+    document.getElementById('launchBtn').addEventListener('click', async () => {
+      await fetch('/api/launch', { method: 'POST' });
+    });
+
+    document.getElementById('quitBtn').addEventListener('click', async () => {
+      try { await fetch('/api/quit', { method: 'POST' }); } catch {}
+      window.close();
+    });
+
+    poll();
+    setInterval(poll, 600);
+  </script>
+</body>
+</html>

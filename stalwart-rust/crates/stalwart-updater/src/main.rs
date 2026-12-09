@@ -1,0 +1,1063 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use axum::extract::State;
+use axum::http::{header, StatusCode};
+use axum::response::{Html, IntoResponse};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::Local;
+use clap::Parser;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use stalwart_core::{
+    compare_versions, configure_hidden_std, copy_dir_recursive, detect_gpu_tier,
+    detect_installed_version, detect_ollama_path, fetch_latest_manifest, gather_setup_status,
+    maybe_run_apply_update, parse_sha256sums_for_asset, pick_preferred_asset,
+    recommend_models_for_vram, run_hidden_command, run_setup, verify_staged_asset, CveDatabase,
+    OllamaClient, PrivacyManager, ReleaseManifestInfo, SetupLiveProgress, UpdaterSettings,
+    DEFAULT_OLLAMA_URL, DEFAULT_UPDATE_FEED_URL, STALWART_VERSION,
+};
+use std::cmp::Ordering;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+const UI_HTML: &str = include_str!("ui.html");
+const EMBLEM_PNG: &[u8] = include_bytes!("../../../../corset-ui/assets/stalwart-corset-128.png");
+
+#[derive(Parser, Debug, Clone)]
+#[command(
+    name = "stalwart-updater",
+    about = "Stalwart Corset Unified Windows Installer, Prereq Manager & SHA-256 Updater"
+)]
+struct Cli {
+    /// Run unattended install/update + prereq setup cleanly without opening a browser window.
+    #[arg(long, default_value_t = false)]
+    install: bool,
+
+    /// Alias for --install.
+    #[arg(long, default_value_t = false)]
+    update: bool,
+
+    /// Install/update prerequisites (Ollama, GPU models, Tor, CVE DB) without replacing core binaries.
+    #[arg(long, default_value_t = false)]
+    prereqs_only: bool,
+
+    /// Probe installed state and latest release manifest, print JSON to stdout, and exit.
+    #[arg(long, default_value_t = false)]
+    check: bool,
+
+    /// Custom install directory (defaults to %LOCALAPPDATA%\Programs\FalconTechnix\Stalwart).
+    #[arg(long)]
+    install_dir: Option<PathBuf>,
+
+    /// Custom release manifest feed URL or local releases.json path.
+    #[arg(long)]
+    feed_url: Option<String>,
+
+    /// Skip launching Stalwart Corset automatically after finishing.
+    #[arg(long, default_value_t = false)]
+    no_launch: bool,
+
+    /// Skip Tor & CVE database setup when running unattended.
+    #[arg(long, default_value_t = false)]
+    skip_tor: bool,
+
+    /// Server port to register and health-check (default 4173).
+    #[arg(long, default_value_t = 4173)]
+    port: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallMode {
+    FreshInstall,
+    UpdateAvailable,
+    UpToDate,
+}
+
+impl InstallMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            InstallMode::FreshInstall => "FRESH INSTALL",
+            InstallMode::UpdateAvailable => "UPDATE AVAILABLE",
+            InstallMode::UpToDate => "UP TO DATE",
+        }
+    }
+}
+
+pub fn determine_install_mode(
+    installed_version: Option<&str>,
+    latest_version: Option<&str>,
+) -> InstallMode {
+    let Some(cur) = installed_version else {
+        return InstallMode::FreshInstall;
+    };
+    if let Some(latest) = latest_version {
+        if cur == "installed" || compare_versions(latest, cur) == Ordering::Greater {
+            return InstallMode::UpdateAvailable;
+        }
+    }
+    InstallMode::UpToDate
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StepItem {
+    id: String,
+    label: String,
+    status: String,
+    detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RunOptions {
+    install_core: bool,
+    install_prereqs: bool,
+    install_tor_cve: bool,
+    register_shortcuts: bool,
+    #[serde(default)]
+    feed_url: String,
+    #[serde(default = "default_true")]
+    launch_after: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            install_core: true,
+            install_prereqs: true,
+            install_tor_cve: true,
+            register_shortcuts: true,
+            feed_url: DEFAULT_UPDATE_FEED_URL.to_string(),
+            launch_after: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AppUiState {
+    mode: InstallMode,
+    mode_label: String,
+    install_dir: String,
+    feed_url: String,
+    installed_version: Option<String>,
+    latest_version: Option<String>,
+    latest_sha256: String,
+    gpu_name: String,
+    gpu_vram_gb: f64,
+    fast_model: String,
+    heavy_model: String,
+    ollama_installed: bool,
+    tor_installed: bool,
+    running: bool,
+    done_ok: bool,
+    pct: u8,
+    stage_message: String,
+    steps: Vec<StepItem>,
+    logs: Vec<String>,
+}
+
+struct SharedState {
+    install_dir: PathBuf,
+    port: u16,
+    ui_state: Mutex<AppUiState>,
+    manifest: Mutex<Option<ReleaseManifestInfo>>,
+}
+
+impl SharedState {
+    fn log(&self, msg: impl Into<String>) {
+        let mut st = self.ui_state.lock().expect("ui_state mutex");
+        let ts = Local::now().format("%H:%M:%S");
+        st.logs.push(format!("[{ts}] {}", msg.into()));
+        if st.logs.len() > 200 {
+            let excess = st.logs.len() - 200;
+            st.logs.drain(0..excess);
+        }
+    }
+
+    fn set_step(&self, id: &str, status: &str, detail: impl Into<String>) {
+        let mut st = self.ui_state.lock().expect("ui_state mutex");
+        if let Some(item) = st.steps.iter_mut().find(|s| s.id == id) {
+            item.status = status.to_string();
+            item.detail = detail.into();
+        }
+    }
+}
+
+fn default_install_dir() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local)
+            .join("Programs")
+            .join("FalconTechnix")
+            .join("Stalwart");
+    }
+    PathBuf::from(r"C:\ProgramData\FalconTechnix\Stalwart")
+}
+
+fn default_steps() -> Vec<StepItem> {
+    vec![
+        StepItem {
+            id: "core".into(),
+            label: "Core Package & SHA-256 Verification".into(),
+            status: "pending".into(),
+            detail: "QUEUED".into(),
+        },
+        StepItem {
+            id: "prereqs".into(),
+            label: "Ollama (16K Context) & GPU-Matched Models".into(),
+            status: "pending".into(),
+            detail: "QUEUED".into(),
+        },
+        StepItem {
+            id: "tor_cve".into(),
+            label: "Tor Expert Bundle & Local CVE Index".into(),
+            status: "pending".into(),
+            detail: "QUEUED".into(),
+        },
+        StepItem {
+            id: "shortcuts".into(),
+            label: "Background Service & Desktop Shortcuts".into(),
+            status: "pending".into(),
+            detail: "QUEUED".into(),
+        },
+        StepItem {
+            id: "verify".into(),
+            label: "Service Health & Auto-Rollback Gate".into(),
+            status: "pending".into(),
+            detail: "QUEUED".into(),
+        },
+    ]
+}
+
+fn main() {
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(code) = maybe_run_apply_update(&raw_args) {
+        std::process::exit(code);
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .init();
+
+    let cli = Cli::parse();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let code = rt.block_on(async_main(cli));
+    std::process::exit(code);
+}
+
+async fn async_main(cli: Cli) -> i32 {
+    let install_dir = cli.install_dir.clone().unwrap_or_else(default_install_dir);
+    let feed_url = cli
+        .feed_url
+        .clone()
+        .unwrap_or_else(|| DEFAULT_UPDATE_FEED_URL.to_string());
+
+    let shared = Arc::new(SharedState {
+        install_dir: install_dir.clone(),
+        port: cli.port,
+        ui_state: Mutex::new(AppUiState {
+            mode: InstallMode::FreshInstall,
+            mode_label: "CHECKING".into(),
+            install_dir: install_dir.to_string_lossy().into_owned(),
+            feed_url: feed_url.clone(),
+            installed_version: None,
+            latest_version: None,
+            latest_sha256: String::new(),
+            gpu_name: "Probing...".into(),
+            gpu_vram_gb: 0.0,
+            fast_model: String::new(),
+            heavy_model: String::new(),
+            ollama_installed: false,
+            tor_installed: false,
+            running: false,
+            done_ok: false,
+            pct: 0,
+            stage_message: "Checking local state and release feed...".into(),
+            steps: default_steps(),
+            logs: Vec::new(),
+        }),
+        manifest: Mutex::new(None),
+    });
+
+    probe_environment(&shared, Some(&feed_url)).await;
+
+    if cli.check {
+        let snap = shared.ui_state.lock().unwrap().clone();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&snap).unwrap_or_else(|_| "{}".into())
+        );
+        return 0;
+    }
+
+    if cli.install || cli.update || cli.prereqs_only {
+        let opts = RunOptions {
+            install_core: !cli.prereqs_only,
+            install_prereqs: true,
+            install_tor_cve: !cli.skip_tor,
+            register_shortcuts: !cli.prereqs_only,
+            feed_url,
+            launch_after: !cli.no_launch,
+        };
+        return match run_unified_pipeline(Arc::clone(&shared), opts).await {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("[UPDATER ERROR] {e}");
+                1
+            }
+        };
+    }
+
+    // GUI launcher mode: serve local web UI on ephemeral port and open standalone Edge/Chrome window.
+    let app = Router::new()
+        .route("/", get(|| async { Html(UI_HTML) }))
+        .route("/emblem.png", get(serve_emblem))
+        .route("/api/state", get(handle_api_state))
+        .route("/api/check", post(handle_api_check))
+        .route("/api/run", post(handle_api_run))
+        .route("/api/launch", post(handle_api_launch))
+        .route("/api/quit", post(handle_api_quit))
+        .with_state(Arc::clone(&shared));
+
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Failed to bind updater UI: {e}");
+            return 1;
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let url = format!("http://127.0.0.1:{port}/");
+    open_standalone_ui_window(&url);
+
+    let _ = axum::serve(listener, app).await;
+    0
+}
+
+async fn serve_emblem() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/png")],
+        EMBLEM_PNG,
+    )
+}
+
+async fn handle_api_state(State(shared): State<Arc<SharedState>>) -> Json<AppUiState> {
+    Json(shared.ui_state.lock().unwrap().clone())
+}
+
+#[derive(Deserialize, Default)]
+struct CheckReq {
+    #[serde(default)]
+    feed_url: String,
+}
+
+async fn handle_api_check(
+    State(shared): State<Arc<SharedState>>,
+    Json(req): Json<CheckReq>,
+) -> Json<AppUiState> {
+    let feed = if req.feed_url.trim().is_empty() {
+        None
+    } else {
+        Some(req.feed_url.trim())
+    };
+    probe_environment(&shared, feed).await;
+    Json(shared.ui_state.lock().unwrap().clone())
+}
+
+async fn handle_api_run(
+    State(shared): State<Arc<SharedState>>,
+    Json(opts): Json<RunOptions>,
+) -> Json<serde_json::Value> {
+    if shared.ui_state.lock().unwrap().running {
+        return Json(serde_json::json!({ "ok": false, "error": "Already running" }));
+    }
+    let sh = Arc::clone(&shared);
+    tokio::spawn(async move {
+        let _ = run_unified_pipeline(sh, opts).await;
+    });
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn handle_api_launch(State(shared): State<Arc<SharedState>>) -> Json<serde_json::Value> {
+    launch_installed_corset(&shared.install_dir, shared.port);
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn handle_api_quit() -> Json<serde_json::Value> {
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::process::exit(0);
+    });
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str>) {
+    let feed = override_feed
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| shared.ui_state.lock().unwrap().feed_url.clone());
+
+    let installed_ver = detect_installed_version(&shared.install_dir);
+    let (gpu_name, gpu_vram_gb) = detect_gpu_tier().await;
+    let rec = recommend_models_for_vram(gpu_vram_gb);
+    let ollama_installed = detect_ollama_path().is_some();
+
+    let ollama = OllamaClient::new(DEFAULT_OLLAMA_URL).ok();
+    let cve_db = CveDatabase::new(&shared.install_dir);
+    let privacy = PrivacyManager::new(&shared.install_dir);
+    let tor_installed = if let Some(ol) = &ollama {
+        let live = SetupLiveProgress::default();
+        let st = gather_setup_status(ol, &cve_db, Some(&privacy), &live, "rust", "Native Rust Engine")
+            .await;
+        st.components
+            .iter()
+            .find(|c| c.id == "tor")
+            .map(|c| c.status != "missing")
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    let manifest_res = fetch_latest_manifest(&feed).await;
+    let (latest_ver, latest_sha) = match &manifest_res {
+        Ok(m) => {
+            *shared.manifest.lock().unwrap() = Some(m.clone());
+            let sha = pick_preferred_asset(m)
+                .map(|a| a.sha256.clone())
+                .unwrap_or_default();
+            (Some(m.version.clone()), sha)
+        }
+        Err(e) => {
+            shared.log(format!("Feed probe warning: {e}"));
+            (None, String::new())
+        }
+    };
+
+    let mode = determine_install_mode(installed_ver.as_deref(), latest_ver.as_deref());
+    let mut st = shared.ui_state.lock().unwrap();
+    st.feed_url = feed;
+    st.installed_version = installed_ver;
+    st.latest_version = latest_ver;
+    st.latest_sha256 = latest_sha;
+    st.mode = mode;
+    st.mode_label = mode.label().to_string();
+    st.gpu_name = gpu_name;
+    st.gpu_vram_gb = gpu_vram_gb;
+    st.fast_model = rec.fast_model;
+    st.heavy_model = rec.heavy_model;
+    st.ollama_installed = ollama_installed;
+    st.tor_installed = tor_installed;
+    if !st.running {
+        st.stage_message = match mode {
+            InstallMode::FreshInstall => "Ready for fresh installation".into(),
+            InstallMode::UpdateAvailable => format!(
+                "Update v{} ready to download and verify",
+                st.latest_version.as_deref().unwrap_or("")
+            ),
+            InstallMode::UpToDate => "Core is up to date; click to verify prereqs or repair".into(),
+        };
+    }
+}
+
+async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Result<(), String> {
+    {
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = true;
+        st.done_ok = false;
+        st.pct = 3;
+        st.steps = default_steps();
+        st.stage_message = "Starting unified installer and updater...".into();
+    }
+    fs::create_dir_all(&shared.install_dir)
+        .map_err(|e| format!("Failed creating {}: {e}", shared.install_dir.display()))?;
+    fs::create_dir_all(shared.install_dir.join("state"))
+        .map_err(|e| format!("Failed creating state dir: {e}"))?;
+
+    let mut backup_dir: Option<PathBuf> = None;
+
+    // 1. Core package install/update
+    if opts.install_core {
+        shared.set_step("core", "active", "FETCHING FEED");
+        shared.log(format!("Checking release feed: {}", opts.feed_url));
+        let manifest = fetch_latest_manifest(&opts.feed_url).await?;
+        let asset = pick_preferred_asset(&manifest)
+            .ok_or_else(|| "No win64 zip asset found in release manifest".to_string())?
+            .clone();
+
+        let updater_dir = shared.install_dir.join("state").join("updater");
+        let dl_dir = updater_dir.join("downloads");
+        fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
+        let staged_zip = dl_dir.join(&asset.name);
+
+        shared.set_step("core", "active", "DOWNLOADING");
+        shared.log(format!("Downloading {}...", asset.name));
+        download_asset_with_progress(&asset.url, &staged_zip, &shared).await?;
+
+        let mut expected_sha = asset.sha256.trim().to_string();
+        if expected_sha.is_empty() {
+            if let Some(sums) = manifest.assets.iter().find(|a| a.name == "SHA256SUMS.txt") {
+                if let Ok(sums_raw) = fetch_text_for_sums(&sums.url).await {
+                    if let Some(parsed) = parse_sha256sums_for_asset(&sums_raw, &asset.name) {
+                        expected_sha = parsed;
+                    }
+                }
+            }
+        }
+        let is_http = asset.url.starts_with("http://") || asset.url.starts_with("https://");
+        if is_http && expected_sha.is_empty() {
+            let _ = fs::remove_file(&staged_zip);
+            shared.set_step("core", "error", "NO SHA256");
+            return Err("Missing SHA-256 verification hash for release archive".into());
+        }
+
+        shared.set_step("core", "active", "VERIFYING");
+        if let Err(e) = verify_staged_asset(&staged_zip, &expected_sha, None) {
+            let _ = fs::remove_file(&staged_zip);
+            shared.set_step("core", "error", "HASH FAIL");
+            return Err(e);
+        }
+        shared.log(format!("SHA-256 verified OK for {}", asset.name));
+
+        // Snapshot backup if replacing an existing installation (never touch state/ or stalwart-window.exe)
+        stop_running_server_only();
+        let existing_exe = shared.install_dir.join("stalwart-rust-server.exe");
+        let existing_ui = shared.install_dir.join("corset-ui");
+        if existing_exe.is_file() || existing_ui.is_dir() {
+            let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+            let bdir = shared
+                .install_dir
+                .join("backups")
+                .join(format!("pre-update-{stamp}"));
+            let _ = fs::create_dir_all(&bdir);
+            if existing_exe.is_file() {
+                let _ = fs::copy(&existing_exe, bdir.join("stalwart-rust-server.exe"));
+            }
+            if existing_ui.is_dir() {
+                let _ = copy_dir_recursive(&existing_ui, &bdir.join("corset-ui"));
+            }
+            backup_dir = Some(bdir);
+            shared.log("Backed up existing binary and UI before swapping.");
+        }
+
+        shared.set_step("core", "active", "EXTRACTING");
+        let stage_dir = updater_dir.join("staging");
+        let _ = fs::remove_dir_all(&stage_dir);
+        fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
+        let zip_esc = staged_zip.to_string_lossy().replace('\'', "''");
+        let dst_esc = stage_dir.to_string_lossy().replace('\'', "''");
+        let (ok_ext, ext_out) = run_hidden_command(
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-Command",
+                &format!("Expand-Archive -Path '{zip_esc}' -DestinationPath '{dst_esc}' -Force"),
+            ],
+            None,
+            Duration::from_secs(60),
+        )
+        .await
+        .map_err(|e| format!("Expand-Archive spawn failed: {e}"))?;
+        if !ok_ext {
+            shared.set_step("core", "error", "EXTRACT FAIL");
+            return Err(format!("Archive extraction failed: {ext_out}"));
+        }
+
+        // Copy core executables, assets, and folders cleanly without touching state/
+        let src_server = stage_dir.join("stalwart-rust-server.exe");
+        if src_server.is_file() {
+            let dst_server = shared.install_dir.join("stalwart-rust-server.exe");
+            let mut copied = false;
+            for _ in 0..8 {
+                if fs::copy(&src_server, &dst_server).is_ok() {
+                    copied = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            if !copied {
+                shared.set_step("core", "error", "LOCKED EXE");
+                return Err("Could not overwrite stalwart-rust-server.exe".into());
+            }
+        }
+        for sub in ["corset-ui", "skills", "config"] {
+            let s = stage_dir.join(sub);
+            if s.is_dir() {
+                copy_dir_recursive(&s, &shared.install_dir.join(sub))?;
+            }
+        }
+        for extra in [
+            "stalwart-window.exe",
+            "WebView2Loader.dll",
+            "Microsoft.Web.WebView2.Core.dll",
+            "Microsoft.Web.WebView2.WinForms.dll",
+            "corset-v2.ico",
+            "stalwart-v2.ico",
+            "stalwart-corset.ico",
+            "corset.ico",
+            "stalwart.ico",
+        ] {
+            let s = stage_dir.join(extra);
+            if s.is_file() {
+                let _ = fs::copy(&s, shared.install_dir.join(extra));
+            }
+        }
+
+        // Persist self as Stalwart-Corset-Updater.exe in install_dir (skip if already running from that exact path)
+        if let Ok(cur_exe) = std::env::current_exe() {
+            let dst_self = shared.install_dir.join("Stalwart-Corset-Updater.exe");
+            if cur_exe != dst_self {
+                let src_upd = stage_dir.join("Stalwart-Corset-Updater.exe");
+                if src_upd.is_file() {
+                    let _ = fs::copy(&src_upd, &dst_self);
+                } else {
+                    let _ = fs::copy(&cur_exe, &dst_self);
+                }
+            }
+        }
+
+        // Save installed version state
+        let settings = UpdaterSettings {
+            current_version: manifest.version.clone(),
+            channel: manifest.channel.clone(),
+            feed_url: opts.feed_url.clone(),
+            auto_check: true,
+            etag: None,
+            pinned_thumbprint: None,
+            last_checked: Some(chrono::Utc::now()),
+        };
+        let _ = fs::create_dir_all(&updater_dir);
+        if let Ok(raw) = serde_json::to_string_pretty(&settings) {
+            let _ = fs::write(updater_dir.join("installed.json"), raw);
+        }
+
+        {
+            let mut st = shared.ui_state.lock().unwrap();
+            st.installed_version = Some(manifest.version.clone());
+            st.pct = 32;
+            st.stage_message = format!("Installed Stalwart Corset v{}", manifest.version);
+        }
+        shared.set_step("core", "done", format!("v{}", manifest.version));
+    } else {
+        shared.set_step("core", "done", "SKIPPED");
+    }
+
+    // 2 & 3. Prerequisites: Ollama + GPU-tiered models + Tor + CVE database
+    if opts.install_prereqs || opts.install_tor_cve {
+        shared.set_step(
+            "prereqs",
+            if opts.install_prereqs { "active" } else { "done" },
+            if opts.install_prereqs { "RUNNING" } else { "SKIPPED" },
+        );
+        shared.set_step(
+            "tor_cve",
+            if opts.install_tor_cve { "active" } else { "pending" },
+            if opts.install_tor_cve { "QUEUED" } else { "SKIPPED" },
+        );
+        shared.log("Running prerequisite setup (GPU tier, Ollama, models, Tor, CVE DB)...");
+
+        let ollama = OllamaClient::new(DEFAULT_OLLAMA_URL).map_err(|e| e.to_string())?;
+        let cve_db = CveDatabase::new(&shared.install_dir);
+        let privacy = PrivacyManager::new(&shared.install_dir);
+        let setup_prog = Arc::new(Mutex::new(SetupLiveProgress::default()));
+
+        let poll_prog = Arc::clone(&setup_prog);
+        let poll_shared = Arc::clone(&shared);
+        let stop_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_ref = Arc::clone(&stop_flag);
+        let fwd_handle = tokio::spawn(async move {
+            let mut last_step_count = 0usize;
+            while !stop_ref.load(std::sync::atomic::Ordering::Relaxed) {
+                let snap = poll_prog.lock().unwrap().clone();
+                if snap.steps.len() > last_step_count {
+                    for s in &snap.steps[last_step_count..] {
+                        poll_shared.log(s.clone());
+                    }
+                    last_step_count = snap.steps.len();
+                }
+                {
+                    let mut st = poll_shared.ui_state.lock().unwrap();
+                    if !snap.current_stage.is_empty() {
+                        st.stage_message = snap.current_stage.clone();
+                    }
+                    if snap.pull_pct > 0 {
+                        st.pct = 35 + ((snap.pull_pct as u8) * 40 / 100);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(450)).await;
+            }
+        });
+
+        let setup_res = run_setup(
+            opts.install_prereqs,
+            opts.install_prereqs,
+            opts.install_tor_cve,
+            &ollama,
+            &cve_db,
+            Some(&privacy),
+            &shared.install_dir,
+            Arc::clone(&setup_prog),
+            "rust",
+            "Native Rust Engine",
+        )
+        .await;
+
+        stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = fwd_handle.await;
+
+        match setup_res {
+            Ok(rep) => {
+                for w in &rep.warnings {
+                    shared.log(format!("Warning: {w}"));
+                }
+                shared.set_step("prereqs", "done", "READY");
+                if opts.install_tor_cve {
+                    shared.set_step("tor_cve", "done", format!("{} CVEs", rep.status.cve_db_count));
+                }
+            }
+            Err(e) => {
+                shared.log(format!("Prerequisite setup warning: {e}"));
+                shared.set_step("prereqs", "error", "WARN");
+                if opts.install_tor_cve {
+                    shared.set_step("tor_cve", "error", "WARN");
+                }
+            }
+        }
+    } else {
+        shared.set_step("prereqs", "done", "SKIPPED");
+        shared.set_step("tor_cve", "done", "SKIPPED");
+    }
+
+    // 4. Register scheduled task & Desktop/Start Menu shortcuts
+    if opts.register_shortcuts {
+        shared.set_step("shortcuts", "active", "REGISTERING");
+        shared.ui_state.lock().unwrap().pct = 84;
+        if let Err(e) = register_windows_shortcuts_and_task(&shared.install_dir, shared.port).await {
+            shared.log(format!("Shortcut registration warning: {e}"));
+            shared.set_step("shortcuts", "error", "WARN");
+        } else {
+            shared.log("Registered logon task FalconTechnixStalwartCorset and Desktop shortcuts.");
+            shared.set_step("shortcuts", "done", "CREATED");
+        }
+    } else {
+        shared.set_step("shortcuts", "done", "SKIPPED");
+    }
+
+    // 5. Start background service & verify /api/status (rollback if core update broke startup)
+    shared.set_step("verify", "active", "STARTING");
+    shared.ui_state.lock().unwrap().pct = 92;
+    start_server_service(&shared.install_dir, shared.port);
+    let healthy = wait_for_local_health(shared.port, 30).await;
+
+    if healthy {
+        let _ = trigger_local_ui_reload(shared.port).await;
+        shared.set_step("verify", "done", "ONLINE");
+        {
+            let mut st = shared.ui_state.lock().unwrap();
+            st.running = false;
+            st.done_ok = true;
+            st.pct = 100;
+            st.mode = InstallMode::UpToDate;
+            st.mode_label = "COMPLETE".into();
+            st.stage_message = "Stalwart Corset is installed, updated, and running.".into();
+        }
+        shared.log("Health check passed on http://127.0.0.1:4173/api/status.");
+        if opts.launch_after {
+            launch_installed_corset(&shared.install_dir, shared.port);
+        }
+        Ok(())
+    } else if let Some(bdir) = backup_dir {
+        shared.log("Health check failed; rolling back to previous binary & UI...");
+        stop_running_server_only();
+        let bak_exe = bdir.join("stalwart-rust-server.exe");
+        if bak_exe.is_file() {
+            let _ = fs::copy(&bak_exe, shared.install_dir.join("stalwart-rust-server.exe"));
+        }
+        let bak_ui = bdir.join("corset-ui");
+        if bak_ui.is_dir() {
+            let _ = copy_dir_recursive(&bak_ui, &shared.install_dir.join("corset-ui"));
+        }
+        start_server_service(&shared.install_dir, shared.port);
+        shared.set_step("verify", "error", "ROLLED BACK");
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = false;
+        st.stage_message = "Update failed health check and was rolled back.".into();
+        Err("Update failed /api/status health check and rolled back cleanly".into())
+    } else {
+        shared.set_step("verify", "done", "INSTALLED");
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = false;
+        st.done_ok = true;
+        st.pct = 100;
+        st.stage_message = "Files installed; open Stalwart Corset shortcut to start.".into();
+        Ok(())
+    }
+}
+
+async fn download_asset_with_progress(
+    url: &str,
+    dst: &Path,
+    shared: &Arc<SharedState>,
+) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        fs::copy(url, dst).map_err(|e| format!("Copy {url} failed: {e}"))?;
+        return Ok(());
+    }
+    let client = Client::builder()
+        .user_agent("StalwartCorset-Updater/2.5")
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Download HTTP {}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut stream = resp.bytes_stream();
+    let mut file = tokio::fs::File::create(dst).await.map_err(|e| e.to_string())?;
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let mut downloaded: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+        downloaded += bytes.len() as u64;
+        if total > 0 {
+            let pct = ((downloaded as f64 / total as f64) * 24.0).round() as u8;
+            shared.ui_state.lock().unwrap().pct = 5 + pct;
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn fetch_text_for_sums(url: &str) -> Result<String, String> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let client = Client::builder()
+            .user_agent("StalwartCorset-Updater/2.5")
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        resp.text().await.map_err(|e| e.to_string())
+    } else {
+        fs::read_to_string(url).map_err(|e| e.to_string())
+    }
+}
+
+fn stop_running_server_only() {
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-Command",
+        "Stop-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -ErrorAction SilentlyContinue; Stop-Process -Name 'stalwart-rust-server','stalwart-server' -Force -ErrorAction SilentlyContinue",
+    ]);
+    configure_hidden_std(&mut cmd);
+    let _ = cmd.output();
+}
+
+async fn register_windows_shortcuts_and_task(install_dir: &Path, port: u16) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (install_dir, port);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let dir_esc = install_dir.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            r#"$ErrorActionPreference='Stop';
+$dir = '{dir_esc}';
+$uiDir = Join-Path $dir 'corset-ui';
+$srvExe = Join-Path $dir 'stalwart-rust-server.exe';
+$winExe = Join-Path $dir 'stalwart-window.exe';
+$updExe = Join-Path $dir 'Stalwart-Corset-Updater.exe';
+$taskArg = "--corset --headless --port {port} --ui-dir `"$uiDir`" --workspace `"$dir`"";
+$act = New-ScheduledTaskAction -Execute $srvExe -Argument $taskArg -WorkingDirectory $dir;
+$trig = New-ScheduledTaskTrigger -AtLogOn;
+$sett = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero);
+Register-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -Action $act -Trigger $trig -Settings $sett -Description 'Stalwart Corset Native Rust Engine' -Force | Out-Null;
+$desktop = [Environment]::GetFolderPath('Desktop');
+$startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs';
+$wsh = New-Object -ComObject WScript.Shell;
+$appUrl = "http://127.0.0.1:{port}/?view=agent&onboarding=1";
+$ico = @((Join-Path $dir 'corset-v2.ico'),(Join-Path $dir 'stalwart-corset.ico'),(Join-Path $dir 'corset.ico')) | Where-Object {{ Test-Path $_ }} | Select-Object -First 1;
+foreach ($d in @($desktop, $startMenu)) {{
+  if (-not (Test-Path $d)) {{ continue }}
+  $lnk = $wsh.CreateShortcut((Join-Path $d 'Stalwart Corset.lnk'));
+  if (Test-Path $winExe) {{ $lnk.TargetPath = $winExe; $lnk.Arguments = "--url=$appUrl" }}
+  else {{ $lnk.TargetPath = $srvExe; $lnk.Arguments = "--launch-window --port {port} --ui-dir `"$uiDir`" --workspace `"$dir`"" }}
+  $lnk.WorkingDirectory = $dir;
+  if ($ico) {{ $lnk.IconLocation = "$ico,0" }}
+  $lnk.Save();
+}}
+if ((Test-Path $startMenu) -and (Test-Path $updExe)) {{
+  $ulnk = $wsh.CreateShortcut((Join-Path $startMenu 'Stalwart Corset Updater.lnk'));
+  $ulnk.TargetPath = $updExe;
+  $ulnk.WorkingDirectory = $dir;
+  if ($ico) {{ $ulnk.IconLocation = "$ico,0" }}
+  $ulnk.Save();
+}}"#
+        );
+        let (ok, out) = run_hidden_command(
+            "powershell.exe",
+            &["-NoProfile", "-Command", &ps],
+            None,
+            Duration::from_secs(15),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        if !ok {
+            return Err(out);
+        }
+        Ok(())
+    }
+}
+
+fn start_server_service(install_dir: &Path, port: u16) {
+    let srv_exe = install_dir.join("stalwart-rust-server.exe");
+    let ui_dir = install_dir.join("corset-ui");
+    if !srv_exe.is_file() {
+        return;
+    }
+    let mut cmd = Command::new(&srv_exe);
+    cmd.args([
+        "--corset",
+        "--headless",
+        "--port",
+        &port.to_string(),
+        "--ui-dir",
+        &ui_dir.to_string_lossy(),
+        "--workspace",
+        &install_dir.to_string_lossy(),
+    ]);
+    cmd.current_dir(install_dir);
+    configure_hidden_std(&mut cmd);
+    let _ = cmd.spawn();
+}
+
+async fn wait_for_local_health(port: u16, attempts: usize) -> bool {
+    let Ok(client) = Client::builder().timeout(Duration::from_secs(2)).build() else {
+        return false;
+    };
+    let url = format!("http://127.0.0.1:{port}/api/status");
+    for _ in 0..attempts {
+        if let Ok(resp) = client.get(&url).send().await {
+            if resp.status().is_success() {
+                return true;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    false
+}
+
+async fn trigger_local_ui_reload(port: u16) -> Result<(), String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = client
+        .post(format!("http://127.0.0.1:{port}/api/corset/ui/reload"))
+        .send()
+        .await;
+    Ok(())
+}
+
+fn launch_installed_corset(install_dir: &Path, port: u16) {
+    let app_url = format!("http://127.0.0.1:{port}/?view=agent&onboarding=1");
+    let win_exe = install_dir.join("stalwart-window.exe");
+    if win_exe.is_file() {
+        let _ = Command::new(&win_exe)
+            .arg(format!("--url={app_url}"))
+            .current_dir(install_dir)
+            .spawn();
+        return;
+    }
+    open_standalone_ui_window(&app_url);
+}
+
+fn open_standalone_ui_window(url: &str) {
+    #[cfg(windows)]
+    {
+        for exe in [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ] {
+            if Path::new(exe).is_file() {
+                let mut cmd = Command::new(exe);
+                cmd.args([
+                    &format!("--app={url}"),
+                    "--window-size=680,820",
+                    "--disable-features=msEdgeSidebarV2",
+                ]);
+                if cmd.spawn().is_ok() {
+                    return;
+                }
+            }
+        }
+        let mut fallback = Command::new("cmd.exe");
+        fallback.args(["/C", "start", "", url]);
+        configure_hidden_std(&mut fallback);
+        let _ = fallback.spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = url;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_mode_classification_works() {
+        assert_eq!(
+            determine_install_mode(None, Some("2.5.3")),
+            InstallMode::FreshInstall
+        );
+        assert_eq!(
+            determine_install_mode(Some("2.5.2"), Some("2.5.3")),
+            InstallMode::UpdateAvailable
+        );
+        assert_eq!(
+            determine_install_mode(Some("2.5.3"), Some("2.5.3")),
+            InstallMode::UpToDate
+        );
+        assert_eq!(
+            determine_install_mode(Some("installed"), Some("2.5.3")),
+            InstallMode::UpdateAvailable
+        );
+    }
+
+    #[test]
+    fn cli_flags_parse_cleanly() {
+        let cli = Cli::try_parse_from([
+            "stalwart-updater",
+            "--install",
+            "--no-launch",
+            "--feed-url",
+            "https://example.test/releases.json",
+        ])
+        .unwrap();
+        assert!(cli.install);
+        assert!(cli.no_launch);
+        assert_eq!(
+            cli.feed_url.as_deref(),
+            Some("https://example.test/releases.json")
+        );
+        let _ = STALWART_VERSION;
+    }
+}

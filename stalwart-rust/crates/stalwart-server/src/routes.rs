@@ -34,7 +34,8 @@ use stalwart_core::{
     run_setup, save_managed_skill, scan_workspace_problems, usenet_provider_presets,
     write_workspace_file_sync, BrowserActionReq, ChatMessage, ChatOptions, CorsetAutomation,
     CorsetJob, CorsetOperatorProfile, CorsetSkill, CorsetWorkspace, MuxActionReq, MuxOpenReq,
-    ResearchIntent, UsenetConfigUpdate, gather_setup_status, DEFAULT_NUM_CTX, STALWART_VERSION,
+    ResearchIntent, UsenetConfigUpdate, gather_setup_status, launch_standalone_updater,
+    DEFAULT_NUM_CTX, STALWART_VERSION,
 };
 use stalwart_gguf::{sanitize_gguf, scan_ollama_store};
 use std::collections::HashMap;
@@ -115,6 +116,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/corset/updater/check", post(handle_updater_check))
         .route("/api/corset/updater/settings", post(handle_updater_settings))
         .route("/api/corset/updater/install", post(handle_updater_install))
+        .route("/api/corset/updater/launch-gui", post(handle_updater_launch_gui))
         .route("/api/corset/terminal", post(handle_terminal))
         .route("/api/corset/approve", post(handle_approve))
         .route("/api/corset/search", post(handle_search))
@@ -4331,5 +4333,12 @@ async fn handle_updater_install(State(state): State<Arc<AppState>>) -> Json<Valu
             "error": e,
             "updater": state.updater.status_snapshot(),
         })),
+    }
+}
+
+async fn handle_updater_launch_gui(State(state): State<Arc<AppState>>) -> Json<Value> {
+    match launch_standalone_updater(&state.config.repo_dir) {
+        Ok(msg) => Json(json!({ "ok": true, "message": msg })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }

@@ -63,7 +63,8 @@ pub use telemetry::{
 };
 pub use tripwire::{inspect_stream_chunk, PoisonHit};
 pub use updater::{
-    compare_versions, maybe_run_apply_update, parse_manifest, parse_sha256sums_for_asset,
+    compare_versions, copy_dir_recursive, detect_installed_version, fetch_latest_manifest,
+    launch_standalone_updater, maybe_run_apply_update, parse_manifest, parse_sha256sums_for_asset,
     pick_preferred_asset, sha256_file, verify_staged_asset, ReleaseAssetInfo, ReleaseManifestInfo,
     UpdaterManager, UpdaterSettings, UpdaterStatus, DEFAULT_UPDATE_FEED_URL, GITHUB_LATEST_API_URL,
     STALWART_VERSION,
