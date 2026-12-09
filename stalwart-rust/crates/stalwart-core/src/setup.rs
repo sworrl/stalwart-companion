@@ -2,7 +2,7 @@ use crate::cve_db::CveDatabase;
 use crate::error::CoreError;
 use crate::ollama::OllamaClient;
 use crate::privacy::PrivacyManager;
-use crate::process::{configure_hidden_std, run_hidden_command};
+use crate::process::{configure_hidden_std, detect_pwsh_path, run_hidden_command};
 use chrono::Utc;
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -388,6 +388,24 @@ pub fn compute_readiness_snapshot(
         0
     };
 
+    let pwsh_path = detect_pwsh_path();
+    let pwsh_installed = pwsh_path.is_some();
+    let pwsh_installing = live.running && live.active_component == "powershell7";
+    let pwsh_status = if pwsh_installed {
+        "ready"
+    } else if pwsh_installing {
+        "active"
+    } else {
+        "optional"
+    };
+    let pwsh_pct = if pwsh_installed {
+        100
+    } else if pwsh_installing {
+        live.active_pct.max(30)
+    } else {
+        0
+    };
+
     let tor_pulling = live.running && live.active_component == "tor_privacy";
     let tor_status = if tor_running {
         "ready"
@@ -490,6 +508,18 @@ pub fn compute_readiness_snapshot(
                 "Tor Expert Bundle installed (on-demand auto-start)".into()
             } else {
                 "Optional Tor bundle (installable inside Privacy panel)".into()
+            },
+            blocks_chat: false,
+        },
+        SetupComponentStatus {
+            id: "powershell7".into(),
+            label: "PowerShell 7 (pwsh) Runtime".into(),
+            category: "Runtime".into(),
+            status: pwsh_status.into(),
+            progress_pct: pwsh_pct,
+            detail: match &pwsh_path {
+                Some(p) => format!("pwsh ready ({})", p.display()),
+                None => "Optional modern shell (auto-installed via winget/MSI)".into(),
             },
             blocks_chat: false,
         },
@@ -793,6 +823,100 @@ pub async fn run_setup(
         }
     }
 
+    // Step 2b: Ensure PowerShell 7 (pwsh) is installed on Windows for faster scripts & agent shell
+    if install_ollama && detect_pwsh_path().is_none() {
+        #[cfg(windows)]
+        {
+            {
+                let mut pg = progress.lock().unwrap();
+                pg.active_component = "powershell7".into();
+                pg.active_pct = 35;
+                pg.push_step("PowerShell 7 (pwsh) not found; installing PowerShell 7 cleanly...");
+            }
+            let wg_ok = run_hidden_command(
+                "winget",
+                &[
+                    "install",
+                    "--id",
+                    "Microsoft.PowerShell",
+                    "-e",
+                    "--silent",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                ],
+                None,
+                Duration::from_secs(180),
+            )
+            .await
+            .map(|(ok, _)| ok)
+            .unwrap_or(false);
+
+            if wg_ok && detect_pwsh_path().is_some() {
+                progress.lock().unwrap().push_step("Installed PowerShell 7 via winget");
+            } else if detect_pwsh_path().is_none() {
+                let mut msi_installed = false;
+                let client_res = Client::builder()
+                    .user_agent("StalwartCorset-Setup/2.5")
+                    .timeout(Duration::from_secs(120))
+                    .build();
+                if let Ok(cli) = client_res {
+                    if let Ok(resp) = cli
+                        .get("https://api.github.com/repos/PowerShell/PowerShell/releases/latest")
+                        .send()
+                        .await
+                    {
+                        if let Ok(v) = resp.json::<Value>().await {
+                            if let Some(msi_url) = v
+                                .get("assets")
+                                .and_then(|a| a.as_array())
+                                .and_then(|arr| {
+                                    arr.iter().find_map(|item| {
+                                        let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                                        if name.starts_with("PowerShell-") && name.ends_with("-win-x64.msi") {
+                                            item.get("browser_download_url").and_then(|u| u.as_str()).map(str::to_string)
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                            {
+                                let msi_path = std::env::temp_dir().join("PowerShell7.msi");
+                                if let Ok(dl) = cli.get(&msi_url).send().await {
+                                    if dl.status().is_success() {
+                                        if let Ok(bytes) = dl.bytes().await {
+                                            if tokio::fs::write(&msi_path, &bytes).await.is_ok() {
+                                                let msi_s = msi_path.to_string_lossy().into_owned();
+                                                if run_hidden_command(
+                                                    "msiexec.exe",
+                                                    &["/i", &msi_s, "/qn", "/norestart", "ADD_PATH=1"],
+                                                    None,
+                                                    Duration::from_secs(180),
+                                                )
+                                                .await
+                                                .map(|(ok, _)| ok)
+                                                .unwrap_or(false)
+                                                {
+                                                    msi_installed = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if msi_installed || detect_pwsh_path().is_some() {
+                    progress.lock().unwrap().push_step("Installed PowerShell 7 cleanly");
+                } else {
+                    progress.lock().unwrap().warnings.push(
+                        "PowerShell 7 install skipped (optional; Windows PowerShell 5.1 fallback still works)".into(),
+                    );
+                }
+            }
+        }
+    }
+
     // Step 3: Start `ollama serve` if offline
     if ollama.list_tags().await.is_err() {
         if let Some(bin) = &ollama_bin {
@@ -973,7 +1097,7 @@ mod tests {
             &live,
         );
         assert!(st.can_chat_now);
-        assert_eq!(st.components.len(), 7);
+        assert_eq!(st.components.len(), 8);
         assert!(st.chat_ready_reason.contains("right now"));
     }
 }

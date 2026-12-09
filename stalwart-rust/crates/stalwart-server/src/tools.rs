@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use stalwart_core::{
     anon_ct_subdomains, anon_dns_lookup, anon_onion_probe, anon_rdap_lookup,
     build_media_workspace_patch, configure_hidden_std, discover_skills, download_media_batch,
-    harvest_media, i2p_fetch, ipfs_fetch, organize_media_dir,
+    harvest_media, i2p_fetch, ipfs_fetch, organize_media_dir, preferred_powershell_exe,
     prepare_vision_inspection, read_skill_markdown, resolve_safe_path, run_hidden_command,
     save_managed_skill, BrowserActionReq, BrowserState, CorsetSkill, CveDatabase, CveRecord,
     MuxActionReq, MuxOpenReq, SearchReport,
@@ -795,8 +795,9 @@ async fn execute_safe_self_modify_tool(state: &AppState, args: &Value, work_dir:
     } else {
         Duration::from_secs(300)
     };
+    let pwsh_exe = preferred_powershell_exe();
     match run_hidden_command(
-        "powershell.exe",
+        &pwsh_exe,
         &[
             "-NoProfile",
             "-ExecutionPolicy",
@@ -920,8 +921,9 @@ async fn validate_ps1_syntax(path: &Path) -> Option<String> {
     let cmd = format!(
         "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{escaped}', [ref]$null, [ref]$e); if ($e -and $e.Count -gt 0) {{ ($e | Select-Object -First 4 | ForEach-Object {{ \"Line $($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber) $($_.Message)\" }}) -join \"`n\" }}"
     );
+    let pwsh_exe = preferred_powershell_exe();
     match run_hidden_command(
-        "powershell.exe",
+        &pwsh_exe,
         &["-NoProfile", "-NonInteractive", "-Command", &cmd],
         None,
         Duration::from_secs(5),
@@ -1742,8 +1744,9 @@ pub async fn execute_agent_tool(
                 .unwrap_or(120)
                 .clamp(10, 600);
             let full_cmd = format!("{}{}", build_enriched_tool_shell_prefix(tor_addr_opt.as_deref()), cmd);
+            let pwsh_exe = preferred_powershell_exe();
             match run_hidden_command(
-                "powershell.exe",
+                &pwsh_exe,
                 &["-NoProfile", "-NonInteractive", "-Command", &full_cmd],
                 Some(&shell_cwd),
                 Duration::from_secs(timeout_secs),
@@ -3050,7 +3053,8 @@ pub async fn execute_agent_tool(
                 }
             } else {
                 let full_cmd = format!("{}{}", build_enriched_tool_shell_prefix(tor_addr_opt.as_deref()), cmd);
-                match run_hidden_command("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &full_cmd], Some(&sub_wd), Duration::from_secs(60)).await {
+                let pwsh_exe = preferred_powershell_exe();
+                match run_hidden_command(&pwsh_exe, &["-NoProfile", "-NonInteractive", "-Command", &full_cmd], Some(&sub_wd), Duration::from_secs(60)).await {
                     Ok((ok, out)) => ToolExecOutcome { result_text: format!("{} (exit_ok={ok}):\n{}", tool.id, out.chars().take(6000).collect::<String>()), image_b64: None, browser_opened: false, workspace_patch: None , extra_images_b64: Vec::new()},
                     Err(e) => ToolExecOutcome { result_text: format!("Tool execution error: {e}"), image_b64: None, browser_opened: false, workspace_patch: None , extra_images_b64: Vec::new()},
                 }
@@ -3143,8 +3147,9 @@ pub async fn execute_agent_tool(
                     parts.push("Command skipped: requires Full access or Workspace permission".into());
                 } else {
                     let full_cmd = format!("{}{}", build_enriched_tool_shell_prefix(tor_addr_opt.as_deref()), cmd);
+                    let pwsh_exe = preferred_powershell_exe();
                     match run_hidden_command(
-                        "powershell.exe",
+                        &pwsh_exe,
                         &["-NoProfile", "-NonInteractive", "-Command", &full_cmd],
                         Some(&work_dir),
                         Duration::from_secs(45),
@@ -3547,8 +3552,9 @@ async fn execute_assemview_tool(args: &Value) -> ToolExecOutcome {
     }
 
     if action == "stop" {
+        let pwsh_exe = preferred_powershell_exe();
         return match run_hidden_command(
-            "powershell.exe",
+            &pwsh_exe,
             &["-NoProfile", "-NonInteractive", "-Command", "Get-Process -Name 'assemview','assemview-gui' -ErrorAction SilentlyContinue | Stop-Process -Force; Write-Output 'Stopped any running AssemView process.'"],
             None,
             Duration::from_secs(8),

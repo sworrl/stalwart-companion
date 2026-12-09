@@ -29,9 +29,9 @@ use stalwart_core::{
     build_media_workspace_patch, build_workspace_tree, classify_research_intent,
     classify_viewer_and_mime, delete_managed_skill, discover_skills, discover_workspaces,
     expand_user, import_external_skills, inspect_stream_chunk, is_clandestine_intent,
-    list_git_branches, organize_media_dir, preload_workspace_files, read_rich_file_sync,
-    read_skill_markdown, resolve_safe_path, resolve_viewable_path, run_hidden_command,
-    run_setup, save_managed_skill, scan_workspace_problems, usenet_provider_presets,
+    list_git_branches, organize_media_dir, preferred_powershell_exe, preload_workspace_files,
+    read_rich_file_sync, read_skill_markdown, resolve_safe_path, resolve_viewable_path,
+    run_hidden_command, run_setup, save_managed_skill, scan_workspace_problems, usenet_provider_presets,
     write_workspace_file_sync, BrowserActionReq, ChatMessage, ChatOptions, CorsetAutomation,
     CorsetJob, CorsetOperatorProfile, CorsetSkill, CorsetWorkspace, MuxActionReq, MuxOpenReq,
     ResearchIntent, UsenetConfigUpdate, gather_setup_status, launch_standalone_updater,
@@ -2887,7 +2887,12 @@ async fn handle_terminal(
     }
 
     #[cfg(windows)]
-    let (prog, args): (&str, Vec<&str>) = ("cmd.exe", vec!["/C", cmd]);
+    let pwsh_exe = preferred_powershell_exe();
+    #[cfg(windows)]
+    let (prog, args): (&str, Vec<&str>) = (
+        &pwsh_exe,
+        vec!["-NoProfile", "-NonInteractive", "-Command", cmd],
+    );
     #[cfg(not(windows))]
     let (prog, args): (&str, Vec<&str>) = ("sh", vec!["-c", cmd]);
 

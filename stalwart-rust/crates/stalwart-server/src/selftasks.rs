@@ -12,8 +12,8 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use stalwart_core::{
-    configure_hidden_std, discover_skills, inspect_stream_chunk, run_hidden_command, ChatMessage,
-    ChatOptions, CorsetSkill,
+    configure_hidden_std, discover_skills, inspect_stream_chunk, preferred_powershell_exe,
+    run_hidden_command, ChatMessage, ChatOptions, CorsetSkill,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -1208,7 +1208,7 @@ Write-Output ("input ok hwnd=" + $hwnd + " keys=" + $k + " click=" + $cx + "," +
 }
 
 pub fn launch_detached_command(cmd_line: &str, workdir: &Path) -> Result<u32, String> {
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = Command::new(preferred_powershell_exe());
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", cmd_line])
         .current_dir(workdir)
         .stdin(Stdio::null())
@@ -1323,7 +1323,7 @@ fn scan_tool_dir_walk(dir: &Path, depth: usize, out: &mut Vec<RegisteredTool>) {
         let wd_str = wd_raw.strip_prefix(r"\\?\").unwrap_or(&wd_raw).to_string();
         let cmd = match ext.as_str() {
             "py" => format!("python \"{path_str}\" {{{{args}}}}"),
-            "ps1" => format!("powershell -File \"{path_str}\" {{{{args}}}}"),
+            "ps1" => format!("{} -File \"{path_str}\" {{{{args}}}}", preferred_powershell_exe()),
             _ => format!("\"{path_str}\" {{{{args}}}}"),
         };
         let category = infer_tool_category(stem, &path_str).to_string();

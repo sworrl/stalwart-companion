@@ -48,7 +48,10 @@ pub use privacy::{
     is_blocked_clearnet_shell_cmd, is_clandestine_intent, ActiveTransport, PrivacyConfig,
     PrivacyManager, PrivacyStatus, ProtonVpnStatus,
 };
-pub use process::{configure_hidden_std, configure_hidden_tokio, run_hidden_command, CREATE_NO_WINDOW};
+pub use process::{
+    configure_hidden_std, configure_hidden_tokio, detect_pwsh_path, preferred_powershell_exe,
+    run_hidden_command, CREATE_NO_WINDOW,
+};
 pub use search::{classify_research_intent, ResearchIntent, SearchEngine, SearchHit, SearchReport};
 pub use setup::{
     check_env_configured, detect_gpu_tier, detect_ollama_path, detect_webview2,

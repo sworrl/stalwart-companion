@@ -173,7 +173,7 @@ function Invoke-CorsetInstall {
     $updDir = Join-Path $InstallDir "state\updater"
     New-Item -ItemType Directory -Force -Path $updDir | Out-Null
     $updJson = @{
-      current_version = "2.5.5"
+      current_version = "2.5.6"
       channel = "stable"
       feed_url = "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json"
       auto_check = $true
@@ -213,6 +213,8 @@ if ($NoGui -or -not ([Environment]::UserInteractive)) {
     $winExe = Join-Path $InstallDir "stalwart-window.exe"
     $appUrl = "http://127.0.0.1:$Port/?view=agent&onboarding=1"
     if (Test-Path $winExe) {
+      Stop-Process -Name "stalwart-window" -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 250
       Start-Process -FilePath $winExe -ArgumentList $appUrl -WorkingDirectory $InstallDir -ErrorAction SilentlyContinue
     } else {
       Start-Process $appUrl
@@ -239,6 +241,8 @@ $winExe = @(
   (Join-Path $InstallDir "stalwart-window.exe")
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($winExe) {
+  Stop-Process -Name "stalwart-window" -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 250
   Start-Process -FilePath $winExe -ArgumentList $prefix -ErrorAction SilentlyContinue
 } else {
   Start-Process $prefix

@@ -8,7 +8,8 @@ param(
   [string]$Version = "latest",
   [switch]$NoGui,
   [switch]$SkipTorInstall,
-  [switch]$SkipModelPull
+  [switch]$SkipModelPull,
+  [switch]$RelaunchedPwsh
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,9 +17,54 @@ $ErrorActionPreference = "Stop"
 
 $RepoSlug = "sworrl/stalwart-companion"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\FalconTechnix\Stalwart"
-$TempRoot = Join-Path $env:TEMP "StalwartCorsetSetup"
+$TempRoot = Join-Path $env:TEMP ("StalwartCorsetSetup-" + $PID)
 $FeedLatestUrl = "https://github.com/$RepoSlug/releases/latest/download/releases.json"
-$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.5/Stalwart-Corset-v2.5.5-win64.zip"
+$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.6/Stalwart-Corset-v2.5.6-win64.zip"
+
+function Find-PwshExe {
+  $cmd = Get-Command pwsh -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) { return $cmd.Source }
+  foreach ($cand in @(
+    (Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"),
+    (Join-Path $env:ProgramFiles "PowerShell\7-preview\pwsh.exe"),
+    (Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\pwsh.exe")
+  )) {
+    if ($cand -and (Test-Path $cand)) { return $cand }
+  }
+  return $null
+}
+
+# If launched inside Windows PowerShell 5.1, install/switch to PowerShell 7 (pwsh) automatically.
+if ($PSVersionTable.PSVersion.Major -lt 7 -and -not $RelaunchedPwsh) {
+  $pwshExe = Find-PwshExe
+  if (-not $pwshExe -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host "Installing PowerShell 7 (pwsh) via winget..."
+    try {
+      & winget install --id Microsoft.PowerShell -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+    } catch {}
+    $pwshExe = Find-PwshExe
+  }
+  if ($pwshExe) {
+    $tempScript = Join-Path $env:TEMP ("stalwart-install-pwsh-" + $PID + ".ps1")
+    $selfText = $MyInvocation.MyCommand.ScriptBlock.ToString()
+    if (-not [string]::IsNullOrWhiteSpace($selfText) -and $selfText -match 'Stalwart Corset') {
+      [System.IO.File]::WriteAllText($tempScript, $selfText, (New-Object System.Text.UTF8Encoding($false)))
+    } else {
+      Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$RepoSlug/main/install.ps1" -OutFile $tempScript -UseBasicParsing
+    }
+    $relaunchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tempScript, "-Version", $Version, "-RelaunchedPwsh")
+    if ($NoGui) { $relaunchArgs += "-NoGui" }
+    if ($SkipTorInstall) { $relaunchArgs += "-SkipTorInstall" }
+    if ($SkipModelPull) { $relaunchArgs += "-SkipModelPull" }
+    try {
+      & $pwshExe @relaunchArgs
+      $rc = $LASTEXITCODE
+    } finally {
+      Remove-Item $tempScript -Force -ErrorAction SilentlyContinue
+    }
+    exit $rc
+  }
+}
 
 $E = [char]27
 $CReset  = "$E[0m"
@@ -167,6 +213,16 @@ function Get-InstalledEnvironment {
   $cveFiles = @(Get-ChildItem (Join-Path $InstallDir "state\cve_db") -File -ErrorAction SilentlyContinue)
   $cveSizeMb = if ($cveFiles.Count -gt 0) { [Math]::Round((($cveFiles | Measure-Object Length -Sum).Sum / 1MB), 1) } else { 0.0 }
 
+  # PowerShell 7 (pwsh)
+  $pwshExe = Find-PwshExe
+  $pwshVer = $null
+  if ($pwshExe) {
+    try {
+      $pvOut = (& $pwshExe --version 2>$null | Out-String).Trim()
+      if ($pvOut -match '(\d+\.\d+[\.\d]*)') { $pwshVer = $Matches[1] } else { $pwshVer = "installed" }
+    } catch { $pwshVer = "installed" }
+  }
+
   # User state & task
   $stateKb = if (Test-Path $stateJson) { [Math]::Round(((Get-Item $stateJson).Length / 1KB), 0) } else { 0 }
   $taskState = $null
@@ -183,6 +239,7 @@ function Get-InstalledEnvironment {
     ollama_ver    = $olVer
     models        = $models
     ctx_env       = $env:OLLAMA_CONTEXT_LENGTH
+    pwsh_ver      = $pwshVer
     tor_ver       = $torVer
     cve_files     = $cveFiles.Count
     cve_mb        = $cveSizeMb
@@ -195,7 +252,7 @@ function Get-InstalledEnvironment {
 function Invoke-AnimatedDownload {
   param([string]$Url, [string]$OutFile, [string]$Label)
   $req = [System.Net.HttpWebRequest]::Create($Url)
-  $req.UserAgent = "StalwartCorsetInstaller/2.5.5"
+  $req.UserAgent = "StalwartCorsetInstaller/2.5.6"
   $req.AllowAutoRedirect = $true
   $req.Timeout = 30000
   $resp = $req.GetResponse()
@@ -259,7 +316,7 @@ try {
   if ($Version -eq "latest") {
     $gh = $null
     try {
-      $gh = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.5" } -TimeoutSec 15
+      $gh = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
     } catch { $gh = $null }
 
     if ($gh -and $gh.tag_name) {
@@ -267,7 +324,7 @@ try {
       $TargetVer = $tag.TrimStart('v','V')
       $verFeedUrl = "https://github.com/$RepoSlug/releases/download/$tag/releases.json"
       try {
-        $Manifest = Invoke-RestMethod -Uri $verFeedUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.5" } -TimeoutSec 15
+        $Manifest = Invoke-RestMethod -Uri $verFeedUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
       } catch { $Manifest = $null }
 
       if ($Manifest -and $Manifest.assets) {
@@ -283,7 +340,7 @@ try {
         if ($zA) { $ZipUrl = $zA.browser_download_url; if ($zA.digest) { $ZipSha = ([string]$zA.digest).Replace("sha256:","") } }
       }
     } else {
-      $Manifest = Invoke-RestMethod -Uri $FeedLatestUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.5" } -TimeoutSec 15
+      $Manifest = Invoke-RestMethod -Uri $FeedLatestUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
       if ($Manifest) {
         $TargetVer = [string]$Manifest.version
         $uA = $Manifest.assets | Where-Object { $_.name -eq "Stalwart-Corset-Updater.exe" } | Select-Object -First 1
@@ -300,7 +357,7 @@ try {
   }
 } catch {}
 
-if (-not $TargetVer) { $TargetVer = "2.5.5" }
+if (-not $TargetVer) { $TargetVer = "2.5.6" }
 if (-not $ZipUrl) { $ZipUrl = $FallbackZipUrl }
 
 # Determine mode & print rich detected inventory table
@@ -347,6 +404,9 @@ if ($envInfo.models.Count -gt 0) {
   Write-Host ("  {0,-24} ${CSlate}$mShow${CReset}" -f "  Pulled Models")
 }
 
+$PwshDisp = if ($envInfo.pwsh_ver) { "v$($envInfo.pwsh_ver) (default shell)" } else { "Not installed" }
+Show-ComponentRow "PowerShell 7 (pwsh)" $PwshDisp $(if ($envInfo.pwsh_ver) { "INSTALLED" } else { "WILL INSTALL" }) $(if ($envInfo.pwsh_ver) { $CGreen } else { $CPurple })
+
 $TorDisp = if ($envInfo.tor_ver) { "v$($envInfo.tor_ver) (SOCKS5h 9050)" } else { "Not installed" }
 Show-ComponentRow "Tor Expert Bundle" $TorDisp $(if ($envInfo.tor_ver) { "INSTALLED" } else { "WILL INSTALL" }) $(if ($envInfo.tor_ver) { $CGreen } else { $CPurple })
 
@@ -360,7 +420,8 @@ if ($envInfo.task_state) {
 }
 Write-Host ""
 
-# Clean temp staging dir
+# Stop any stale updater GUI/window before staging so temp downloads never hit a file lock
+Stop-Process -Name "Stalwart-Corset-Updater","stalwart-updater" -Force -ErrorAction SilentlyContinue
 if (Test-Path $TempRoot) {
   Remove-Item $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -446,7 +507,9 @@ if ($SkipTorInstall) { $argList += "-SkipTorInstall" }
 if ($SkipModelPull) { $argList += "-SkipModelPull" }
 
 Write-Host "  ${CGold}[3/3]${CReset} Launching Stalwart Corset setup..."
-$proc = Start-Process -FilePath "powershell.exe" -ArgumentList $argList -WorkingDirectory $AppStage -Wait -PassThru
+$psShell = Find-PwshExe
+if (-not $psShell) { $psShell = "powershell.exe" }
+$proc = Start-Process -FilePath $psShell -ArgumentList $argList -WorkingDirectory $AppStage -Wait -PassThru
 if ($proc.ExitCode -ne 0) {
   throw "Setup exited with code $($proc.ExitCode)"
 }

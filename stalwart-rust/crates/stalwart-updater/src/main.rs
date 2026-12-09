@@ -11,12 +11,12 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use stalwart_core::{
     check_env_configured, compare_versions, configure_hidden_std, copy_dir_recursive,
-    detect_gpu_tier, detect_installed_version, detect_ollama_path, detect_webview2,
-    extract_zip_archive, fetch_latest_manifest, gather_setup_status, maybe_run_apply_update,
-    parse_sha256sums_for_asset, pick_preferred_asset, recommend_models_for_vram,
-    run_hidden_command, run_setup, verify_staged_asset, CveDatabase, OllamaClient, PrivacyManager,
-    ReleaseManifestInfo, SetupLiveProgress, UpdaterSettings, DEFAULT_OLLAMA_URL,
-    DEFAULT_UPDATE_FEED_URL,
+    detect_gpu_tier, detect_installed_version, detect_ollama_path, detect_pwsh_path,
+    detect_webview2, extract_zip_archive, fetch_latest_manifest, gather_setup_status,
+    maybe_run_apply_update, parse_sha256sums_for_asset, pick_preferred_asset,
+    recommend_models_for_vram, run_hidden_command, run_setup, verify_staged_asset, CveDatabase,
+    OllamaClient, PrivacyManager, ReleaseManifestInfo, SetupLiveProgress, UpdaterSettings,
+    DEFAULT_OLLAMA_URL, DEFAULT_UPDATE_FEED_URL,
 };
 use std::cmp::Ordering;
 use std::fs;
@@ -455,6 +455,22 @@ pub fn parse_tor_version(out: &str) -> String {
     String::new()
 }
 
+pub fn parse_pwsh_version(out: &str) -> String {
+    for line in out.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(pos) = lower.find("powershell") {
+            let tail = line[pos + 10..].trim().trim_start_matches('v');
+            if let Some(tok) = tail.split_whitespace().next() {
+                let clean = tok.trim_end_matches('.');
+                if clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return clean.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 pub fn parse_ollama_list_models(out: &str) -> Vec<String> {
     let mut models = Vec::new();
     for (idx, line) in out.lines().enumerate() {
@@ -481,6 +497,21 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
     let rec = recommend_models_for_vram(gpu_vram_gb);
     let ollama_path_opt = detect_ollama_path();
     let ollama_installed = ollama_path_opt.is_some();
+    let pwsh_path_opt = detect_pwsh_path();
+    let pwsh_installed = pwsh_path_opt.is_some();
+    let mut pwsh_version = String::new();
+    if let Some(pwsh_bin) = &pwsh_path_opt {
+        if let Ok((true, out)) = run_hidden_command(
+            &pwsh_bin.to_string_lossy(),
+            &["--version"],
+            None,
+            Duration::from_secs(2),
+        )
+        .await
+        {
+            pwsh_version = parse_pwsh_version(&out);
+        }
+    }
     let webview2_ready = detect_webview2().await;
     let win_exe_present = shared.install_dir.join("stalwart-window.exe").is_file();
 
@@ -703,6 +734,19 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
                 "Not installed".into()
             },
             detail: "SOCKS5h 127.0.0.1:9050 remote DNS".into(),
+        },
+        ComponentInventoryItem {
+            id: "pwsh".into(),
+            name: "PowerShell 7 (pwsh)".into(),
+            status: if pwsh_installed { "installed" } else { "missing" }.into(),
+            version: if !pwsh_version.is_empty() {
+                format!("v{pwsh_version}")
+            } else if pwsh_installed {
+                "Installed".into()
+            } else {
+                "Not installed".into()
+            },
+            detail: "Default shell for installer & agent tools".into(),
         },
         ComponentInventoryItem {
             id: "cve".into(),
@@ -1329,6 +1373,19 @@ fn launch_installed_corset(install_dir: &Path, port: u16) {
     let app_url = format!("http://127.0.0.1:{port}/?view=agent&onboarding=1");
     let win_exe = install_dir.join("stalwart-window.exe");
     if win_exe.is_file() {
+        #[cfg(windows)]
+        {
+            // Clear any stale window holding the single-instance mutex (e.g. an earlier failed launch).
+            let mut stop_cmd = Command::new("powershell.exe");
+            stop_cmd.args([
+                "-NoProfile",
+                "-Command",
+                "Stop-Process -Name 'stalwart-window' -Force -ErrorAction SilentlyContinue",
+            ]);
+            configure_hidden_std(&mut stop_cmd);
+            let _ = stop_cmd.output();
+            std::thread::sleep(Duration::from_millis(250));
+        }
         let _ = Command::new(&win_exe)
             .arg(&app_url)
             .current_dir(install_dir)
@@ -1413,6 +1470,7 @@ mod tests {
     fn parse_prereq_versions_and_models() {
         assert_eq!(parse_ollama_version("ollama version is 0.6.8\n"), "0.6.8");
         assert_eq!(parse_tor_version("Tor version 0.4.8.13.\n"), "0.4.8.13");
+        assert_eq!(parse_pwsh_version("PowerShell 7.5.0\n"), "7.5.0");
         let list_out = "NAME                                  ID              SIZE      MODIFIED\nhf.co/TrevorJS/gemma-4-12B:Q4_K_M     abc123          7.4 GB    2 days ago\nhf.co/bartowski/Qwen3.8-27B:Q4_K_M    def456          16.8 GB   2 days ago\n";
         let mods = parse_ollama_list_models(list_out);
         assert_eq!(mods.len(), 2);
