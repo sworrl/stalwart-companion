@@ -41,6 +41,15 @@ pub async fn run_hidden_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let prog_name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program);
+    if prog_name.eq_ignore_ascii_case("powershell") || prog_name.eq_ignore_ascii_case("powershell.exe")
+    {
+        // Strip PowerShell 7 PSModulePath so Windows PowerShell 5.1 built-in cmdlets do not fail or noop.
+        cmd.env_remove("PSModulePath");
+    }
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }

@@ -16,30 +16,43 @@
       --mono: "JetBrains Mono", Consolas, monospace;
       --sans: "Segoe UI", system-ui, sans-serif;
     }
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0; padding: 0; min-height: 100%;
+    * { box-sizing: border-box; min-width: 0; }
+    html {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    }
+    body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
       background: radial-gradient(circle at 30% 18%, #241222 0%, #0b080d 65%);
       color: var(--ink);
       font-family: var(--sans);
-      display: grid;
-      place-items: center;
-      padding: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      padding: 8px;
     }
     .card {
-      width: min(670px, 100%);
-      padding: 20px 22px;
-      border-radius: 18px;
+      width: 100%;
+      max-width: 860px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 14px 16px;
+      border-radius: 16px;
       background: var(--panel);
       border: 1px solid rgba(241, 180, 103, 0.25);
       box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 50px rgba(168, 85, 247, 0.12);
     }
     .head {
-      display: flex; align-items: center; gap: 14px;
-      margin-bottom: 12px;
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 12px;
+      margin-bottom: 8px;
     }
     .emblem-wrap {
-      position: relative; width: 72px; height: 72px;
+      position: relative; width: 56px; height: 56px;
       display: grid; place-items: center; flex-shrink: 0;
     }
     .ring-outer, .ring-inner {
@@ -52,7 +65,7 @@
       animation: spin 4.2s linear infinite;
     }
     .ring-inner {
-      inset: 7px;
+      inset: 6px;
       border-bottom-color: var(--purple);
       border-left-color: rgba(168, 85, 247, 0.4);
       animation: spinRev 2.8s linear infinite;
@@ -60,19 +73,23 @@
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes spinRev { to { transform: rotate(-360deg); } }
     .emblem {
-      width: 48px; height: 48px; border-radius: 12px;
+      width: 38px; height: 38px; border-radius: 10px;
       box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
     }
     .kicker {
-      font-family: var(--mono); font-size: 9.5px;
+      font-family: var(--mono); font-size: 9px;
       letter-spacing: 0.14em; color: var(--gold);
-      margin-bottom: 2px;
+      margin-bottom: 1px;
     }
-    h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
     h1 span { color: var(--gold); font-weight: 400; }
-    .sub { font-size: 11px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+    .sub {
+      font-size: 10.5px; color: var(--muted); margin-top: 2px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .mode-pill {
       margin-left: auto;
+      flex-shrink: 0;
       font-family: var(--mono); font-size: 10px;
       padding: 4px 10px; border-radius: 999px;
       border: 1px solid rgba(241, 180, 103, 0.4);
@@ -84,43 +101,50 @@
       background: rgba(16, 185, 129, 0.14);
       color: #86efac;
     }
+    .scroll-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding-right: 4px;
+    }
     .preserve-banner {
-      padding: 7px 10px; border-radius: 8px;
+      padding: 6px 10px; border-radius: 8px;
       background: rgba(16, 185, 129, 0.09);
       border: 1px solid rgba(16, 185, 129, 0.32);
-      color: #a7f3d0; font-size: 11.5px;
-      margin-bottom: 10px;
+      color: #a7f3d0; font-size: 11px;
+      margin-bottom: 8px;
     }
     .inv-box {
       border-radius: 10px;
       background: rgba(255, 255, 255, 0.025);
       border: 1px solid rgba(255, 255, 255, 0.09);
-      padding: 8px 10px;
-      margin-bottom: 10px;
+      padding: 7px 9px;
+      margin-bottom: 8px;
     }
     .inv-head {
-      font-family: var(--mono); font-size: 9.5px;
+      font-family: var(--mono); font-size: 9px;
       letter-spacing: 0.09em; color: var(--gold);
-      margin-bottom: 6px;
-      display: flex; justify-content: space-between;
+      margin-bottom: 5px;
+      display: flex; justify-content: space-between; gap: 8px;
     }
     .inv-list {
-      display: grid; gap: 4px;
+      display: grid; gap: 3px;
     }
     .inv-row {
       display: grid;
-      grid-template-columns: 155px 150px 1fr auto;
+      grid-template-columns: minmax(115px, 145px) minmax(105px, 175px) minmax(0, 1fr) auto;
       gap: 8px; align-items: center;
-      padding: 4px 6px; border-radius: 6px;
+      padding: 3px 6px; border-radius: 6px;
       background: rgba(255, 255, 255, 0.025);
       font-size: 11px;
     }
-    .inv-name { font-weight: 600; color: var(--ink); }
-    .inv-ver { font-family: var(--mono); font-size: 10.5px; color: #e2d9e0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .inv-det { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inv-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inv-ver { font-family: var(--mono); font-size: 10px; color: #e2d9e0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inv-det { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .inv-badge {
-      font-family: var(--mono); font-size: 9.5px;
-      padding: 1px 6px; border-radius: 4px; text-transform: uppercase;
+      font-family: var(--mono); font-size: 9px;
+      padding: 1px 6px; border-radius: 4px; text-transform: uppercase; white-space: nowrap;
       border: 1px solid rgba(255,255,255,0.14); color: var(--muted);
     }
     .inv-badge.installed, .inv-badge.ready, .inv-badge.preserved {
@@ -139,46 +163,45 @@
       color: #d8b4fe;
     }
     .opts {
-      display: grid; gap: 5px; margin-bottom: 10px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    @media (max-width: 639px) {
+      .opts { grid-template-columns: minmax(0, 1fr); }
+      .inv-row { grid-template-columns: minmax(95px, 125px) minmax(80px, 1fr) auto; }
+      .inv-det { display: none; }
     }
     .opt {
-      display: flex; align-items: center; gap: 8px;
-      padding: 6px 9px; border-radius: 8px;
+      display: flex; align-items: center; gap: 7px;
+      padding: 5px 8px; border-radius: 8px;
       background: rgba(255, 255, 255, 0.03);
       border: 1px solid rgba(255, 255, 255, 0.09);
-      font-size: 11.5px; cursor: pointer;
+      font-size: 11px; cursor: pointer;
     }
-    .opt input { cursor: pointer; }
-    .opt-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+    .opt-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .opt input { cursor: pointer; flex-shrink: 0; }
+    .opt-meta {
+      margin-left: auto; flex-shrink: 0;
+      font-family: var(--mono); font-size: 9.5px; color: var(--muted);
+    }
     .feed-row {
-      display: flex; gap: 8px; align-items: center; margin-bottom: 9px;
+      display: flex; gap: 8px; align-items: center; margin-bottom: 7px;
     }
     .feed-row input {
-      flex: 1; padding: 5px 8px; border-radius: 7px;
+      flex: 1; min-width: 0; padding: 5px 8px; border-radius: 7px;
       border: 1px solid rgba(255, 255, 255, 0.14);
       background: rgba(0, 0, 0, 0.35); color: var(--ink);
-      font-family: var(--mono); font-size: 10.5px;
+      font-family: var(--mono); font-size: 10px;
     }
-    .progress-wrap { margin: 8px 0; }
-    .progress-meta {
-      display: flex; justify-content: space-between;
-      font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-bottom: 4px;
-    }
-    .progress-track {
-      height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
-    }
-    .progress-fill {
-      height: 100%; width: 0%; border-radius: 999px;
-      background: linear-gradient(90deg, var(--gold), var(--purple));
-      transition: width 0.3s ease;
-    }
-    .steps { display: grid; gap: 4px; margin: 8px 0; }
+    .steps { display: grid; gap: 3px; margin: 6px 0; }
     .step {
       display: flex; align-items: center; gap: 8px;
-      padding: 5px 8px; border-radius: 7px;
+      padding: 4px 8px; border-radius: 6px;
       background: rgba(255, 255, 255, 0.025);
       border: 1px solid transparent;
-      font-size: 11px; color: var(--muted);
+      font-size: 10.5px; color: var(--muted);
     }
     .step.is-active { color: var(--ink); border-color: rgba(241, 180, 103, 0.45); }
     .step.is-done { color: #a7f3d0; }
@@ -187,17 +210,41 @@
     .step.is-active .dot { background: var(--gold); }
     .step.is-done .dot { background: var(--green); }
     .step.is-err .dot { background: var(--red); }
-    .tag { margin-left: auto; font-family: var(--mono); font-size: 9.5px; }
+    .tag { margin-left: auto; flex-shrink: 0; font-family: var(--mono); font-size: 9.5px; }
     .log-box {
-      height: 90px; overflow: auto; padding: 7px 9px; border-radius: 8px;
+      min-height: 64px; max-height: 110px;
+      overflow-y: auto; overflow-x: hidden;
+      padding: 6px 8px; border-radius: 8px;
       background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.08);
-      font-family: var(--mono); font-size: 10px; line-height: 1.4; color: #d8cfd6;
-      white-space: pre-wrap; margin-bottom: 10px;
+      font-family: var(--mono); font-size: 10px; line-height: 1.35; color: #d8cfd6;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+      margin-bottom: 2px;
+    }
+    .footer-dock {
+      flex: 0 0 auto;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 8px;
+      margin-top: 8px;
+    }
+    .progress-wrap { margin: 0 0 8px 0; }
+    .progress-meta {
+      display: flex; justify-content: space-between; gap: 8px;
+      font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 4px;
+    }
+    #stageLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .progress-track {
+      height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--gold), var(--purple));
+      transition: width 0.3s ease;
     }
     .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
     button {
-      padding: 7px 14px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 12px; cursor: pointer;
+      padding: 7px 13px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 11.5px; cursor: pointer;
+      white-space: nowrap;
     }
     button:disabled { opacity: 0.5; cursor: default; }
     button.primary {
@@ -218,7 +265,7 @@
         <div class="ring-inner"></div>
         <img class="emblem" src="/emblem.png" alt="Stalwart Corset">
       </div>
-      <div>
+      <div style="flex:1; min-width:0;">
         <div class="kicker">FALCON TECHNIX · GNU AGPL-3.0</div>
         <h1>Stalwart Corset <span>Installer &amp; Updater</span></h1>
         <div class="sub" id="subText">Checking hardware and GitHub Releases...</div>
@@ -226,63 +273,67 @@
       <div class="mode-pill" id="modePill">PROBING</div>
     </div>
 
-    <div class="preserve-banner" id="preserveBanner" hidden>
-      Existing installation detected: your chats, local profile, and <code>state/</code> directory are backed up and preserved during upgrades.
-    </div>
-
-    <div class="inv-box">
-      <div class="inv-head">
-        <span>DETECTED ENVIRONMENT &amp; VERSIONS</span>
-        <span id="shaHint"></span>
+    <div class="scroll-body">
+      <div class="preserve-banner" id="preserveBanner" hidden>
+        Existing installation detected: your chats, local profile, and <code>state/</code> directory are backed up and preserved during upgrades.
       </div>
-      <div class="inv-list" id="invList">
-        <div class="inv-row"><span class="inv-name">Scanning...</span><span class="inv-ver">-</span><span class="inv-det">Reading installed binaries and prerequisites</span><span class="inv-badge">WAIT</span></div>
+
+      <div class="inv-box">
+        <div class="inv-head">
+          <span>DETECTED ENVIRONMENT &amp; VERSIONS</span>
+          <span id="shaHint"></span>
+        </div>
+        <div class="inv-list" id="invList">
+          <div class="inv-row"><span class="inv-name">Scanning...</span><span class="inv-ver">-</span><span class="inv-det">Reading installed binaries and prerequisites</span><span class="inv-badge">WAIT</span></div>
+        </div>
       </div>
-    </div>
 
-    <div class="opts">
-      <label class="opt">
-        <input type="checkbox" id="optCore" checked>
-        <span>Install or Update Stalwart Corset Core &amp; UI (SHA-256 verified, keeps state/)</span>
-        <span class="opt-meta" id="coreMeta">ZIP</span>
-      </label>
-      <label class="opt">
-        <input type="checkbox" id="optPrereqs" checked>
-        <span>Install or Update Ollama (16K context) &amp; GPU-matched local AI models</span>
-        <span class="opt-meta" id="ollamaMeta">CHECK</span>
-      </label>
-      <label class="opt">
-        <input type="checkbox" id="optTor" checked>
-        <span>Install or verify Tor Expert Bundle (127.0.0.1:9050) + sync CVE DB</span>
-        <span class="opt-meta" id="torMeta">CHECK</span>
-      </label>
-      <label class="opt">
-        <input type="checkbox" id="optShortcuts" checked>
-        <span>Register logon task (FalconTechnixStalwartCorset) &amp; Desktop shortcuts</span>
-        <span class="opt-meta">WIN10/11</span>
-      </label>
-    </div>
-
-    <div class="feed-row">
-      <input id="feedInput" type="text" placeholder="Release feed URL (releases.json or local path)">
-      <button id="checkBtn" type="button">Refresh Probe</button>
-    </div>
-
-    <div class="progress-wrap">
-      <div class="progress-meta">
-        <span id="stageLabel">Ready</span>
-        <span id="pctLabel">0%</span>
+      <div class="opts">
+        <label class="opt" title="Install or Update Stalwart Corset Core &amp; UI (SHA-256 verified, keeps state/)">
+          <input type="checkbox" id="optCore" checked>
+          <span class="opt-text">Core &amp; UI (SHA-256 verified)</span>
+          <span class="opt-meta" id="coreMeta">ZIP</span>
+        </label>
+        <label class="opt" title="Install or Update Ollama (16K context) &amp; GPU-matched local AI models">
+          <input type="checkbox" id="optPrereqs" checked>
+          <span class="opt-text">Ollama (16K) &amp; GPU Models</span>
+          <span class="opt-meta" id="ollamaMeta">CHECK</span>
+        </label>
+        <label class="opt" title="Install or verify Tor Expert Bundle (127.0.0.1:9050) + sync CVE DB">
+          <input type="checkbox" id="optTor" checked>
+          <span class="opt-text">Tor SOCKS5h + CVE DB</span>
+          <span class="opt-meta" id="torMeta">CHECK</span>
+        </label>
+        <label class="opt" title="Register autostart service/Startup shortcut &amp; Desktop shortcuts">
+          <input type="checkbox" id="optShortcuts" checked>
+          <span class="opt-text">Autostart &amp; Shortcuts</span>
+          <span class="opt-meta">WIN10/11</span>
+        </label>
       </div>
-      <div class="progress-track"><div class="progress-fill" id="pctFill"></div></div>
+
+      <div class="feed-row">
+        <input id="feedInput" type="text" placeholder="Release feed URL (releases.json or local path)">
+        <button id="checkBtn" type="button">Refresh Probe</button>
+      </div>
+
+      <div class="steps" id="stepsRoot"></div>
+      <div class="log-box" id="logBox">Waiting for user action...</div>
     </div>
 
-    <div class="steps" id="stepsRoot"></div>
-    <div class="log-box" id="logBox">Waiting for user action...</div>
+    <div class="footer-dock">
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span id="stageLabel">Ready</span>
+          <span id="pctLabel">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="pctFill"></div></div>
+      </div>
 
-    <div class="actions">
-      <button id="quitBtn" type="button">Close</button>
-      <button id="launchBtn" type="button" class="good" hidden>Launch Stalwart Corset</button>
-      <button id="runBtn" type="button" class="primary">Install / Update Now</button>
+      <div class="actions">
+        <button id="quitBtn" type="button">Close</button>
+        <button id="launchBtn" type="button" class="good" hidden>Launch Stalwart Corset</button>
+        <button id="runBtn" type="button" class="primary">Install / Update Now</button>
+      </div>
     </div>
   </div>
 

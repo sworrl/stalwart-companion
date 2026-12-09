@@ -15333,7 +15333,7 @@ function renderAppUpdateChip() {
   const chip = $('#appUpdateChip');
   if (!chip) return;
   const u = state.updater;
-  const cur = u?.current_version || '2.5.4';
+  const cur = u?.current_version || '2.5.5';
   const nextVer = u?.update_available ? u?.latest_release?.version : '';
   chip.classList.toggle('has-update', !!nextVer);
   chip.textContent = nextVer ? `Update v${nextVer}` : `v${cur}`;
@@ -15361,7 +15361,7 @@ async function openUpdaterModal() {
   const relAsset = rel?.assets?.find((a) => String(a.name || '').endsWith('.zip')) || rel?.assets?.[0] || null;
   const statusBanner = hasUpd
     ? `<div class="osint-cell" style="border-color:rgba(76,230,176,0.45);background:rgba(76,230,176,0.08)"><div class="osint-cell-label">UPDATE AVAILABLE</div><div class="osint-cell-val"><strong>v${esc(rel.version)}</strong> (${esc(rel.channel || 'stable')}) · ${esc(rel.published_at || '')}<br>${relAsset ? `Asset: <code>${esc(relAsset.name)}</code>${relAsset.sha256 ? ` · SHA-256: <code>${esc(relAsset.sha256.slice(0, 16))}…</code>` : ''}` : ''}</div>${rel.notes ? `<div style="margin-top:6px;font-size:11.5px;white-space:pre-wrap;opacity:0.9;max-height:110px;overflow:auto">${esc(rel.notes)}</div>` : ''}</div>`
-    : `<div class="osint-cell"><div class="osint-cell-label">CURRENT STATUS</div><div class="osint-cell-val"><strong>v${esc(u.current_version || '2.5.4')}</strong> · ${esc(u.status_message || 'Up to date')}${u.last_error ? `<br><span style="color:var(--red)">${esc(u.last_error)}</span>` : ''}</div></div>`;
+    : `<div class="osint-cell"><div class="osint-cell-label">CURRENT STATUS</div><div class="osint-cell-val"><strong>v${esc(u.current_version || '2.5.5')}</strong> · ${esc(u.status_message || 'Up to date')}${u.last_error ? `<br><span style="color:var(--red)">${esc(u.last_error)}</span>` : ''}</div></div>`;
 
   const body = `
     <div style="display:flex;flex-direction:column;gap:10px">
@@ -15394,7 +15394,7 @@ async function openUpdaterModal() {
 
   openSheet('Stalwart Corset Self-Updater', body, {
     icon: 'download',
-    subtitle: `Installed v${u.current_version || '2.5.4'} · GitHub Releases SHA-256 Verifier & Rollback Swapper`,
+    subtitle: `Installed v${u.current_version || '2.5.5'} · GitHub Releases SHA-256 Verifier & Rollback Swapper`,
     width: 620,
   });
 

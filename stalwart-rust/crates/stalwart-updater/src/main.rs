@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use stalwart_core::{
     check_env_configured, compare_versions, configure_hidden_std, copy_dir_recursive,
     detect_gpu_tier, detect_installed_version, detect_ollama_path, detect_webview2,
-    fetch_latest_manifest, gather_setup_status, maybe_run_apply_update, parse_sha256sums_for_asset,
-    pick_preferred_asset, recommend_models_for_vram, run_hidden_command, run_setup,
-    verify_staged_asset, CveDatabase, OllamaClient, PrivacyManager, ReleaseManifestInfo,
-    SetupLiveProgress, UpdaterSettings, DEFAULT_OLLAMA_URL, DEFAULT_UPDATE_FEED_URL,
+    extract_zip_archive, fetch_latest_manifest, gather_setup_status, maybe_run_apply_update,
+    parse_sha256sums_for_asset, pick_preferred_asset, recommend_models_for_vram,
+    run_hidden_command, run_setup, verify_staged_asset, CveDatabase, OllamaClient, PrivacyManager,
+    ReleaseManifestInfo, SetupLiveProgress, UpdaterSettings, DEFAULT_OLLAMA_URL,
+    DEFAULT_UPDATE_FEED_URL,
 };
 use std::cmp::Ordering;
 use std::fs;
@@ -785,6 +786,14 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
             .ok_or_else(|| "No win64 zip asset found in release manifest".to_string())?
             .clone();
 
+        {
+            let mut st = shared.ui_state.lock().unwrap();
+            st.latest_version = Some(manifest.version.clone());
+            if !asset.sha256.trim().is_empty() {
+                st.latest_sha256 = asset.sha256.trim().to_string();
+            }
+        }
+
         let updater_dir = shared.install_dir.join("state").join("updater");
         let dl_dir = updater_dir.join("downloads");
         fs::create_dir_all(&dl_dir).map_err(|e| e.to_string())?;
@@ -803,6 +812,9 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
                     }
                 }
             }
+        }
+        if !expected_sha.is_empty() {
+            shared.ui_state.lock().unwrap().latest_sha256 = expected_sha.clone();
         }
         let is_http = asset.url.starts_with("http://") || asset.url.starts_with("https://");
         if is_http && expected_sha.is_empty() {
@@ -842,50 +854,53 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
 
         shared.set_step("core", "active", "EXTRACTING");
         let stage_dir = updater_dir.join("staging");
-        let _ = fs::remove_dir_all(&stage_dir);
-        fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
-        let zip_esc = staged_zip.to_string_lossy().replace('\'', "''");
-        let dst_esc = stage_dir.to_string_lossy().replace('\'', "''");
-        let (ok_ext, ext_out) = run_hidden_command(
-            "powershell.exe",
-            &[
-                "-NoProfile",
-                "-Command",
-                &format!("Expand-Archive -Path '{zip_esc}' -DestinationPath '{dst_esc}' -Force"),
-            ],
-            None,
-            Duration::from_secs(60),
-        )
-        .await
-        .map_err(|e| format!("Expand-Archive spawn failed: {e}"))?;
-        if !ok_ext {
+        let zip_clone = staged_zip.clone();
+        let stage_clone = stage_dir.clone();
+        let ext_res = tokio::task::spawn_blocking(move || extract_zip_archive(&zip_clone, &stage_clone))
+            .await
+            .map_err(|e| format!("Archive extraction join failed: {e}"))?;
+        if let Err(e) = ext_res {
             shared.set_step("core", "error", "EXTRACT FAIL");
-            return Err(format!("Archive extraction failed: {ext_out}"));
+            return Err(format!("Archive extraction failed: {e}"));
+        }
+
+        // Assert core files actually extracted before overwriting anything.
+        let src_server = stage_dir.join("stalwart-rust-server.exe");
+        let src_ui_index = stage_dir.join("corset-ui").join("index.html");
+        if !src_server.is_file() || !src_ui_index.is_file() {
+            shared.set_step("core", "error", "BAD ARCHIVE");
+            return Err(format!(
+                "Extracted archive is missing core payload in {}",
+                stage_dir.display()
+            ));
         }
 
         // Copy core executables, assets, and folders cleanly without touching state/
-        let src_server = stage_dir.join("stalwart-rust-server.exe");
-        if src_server.is_file() {
-            let dst_server = shared.install_dir.join("stalwart-rust-server.exe");
-            let mut copied = false;
-            for _ in 0..8 {
-                if fs::copy(&src_server, &dst_server).is_ok() {
-                    copied = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(300)).await;
+        let dst_server = shared.install_dir.join("stalwart-rust-server.exe");
+        let mut copied = false;
+        for _ in 0..8 {
+            if fs::copy(&src_server, &dst_server).is_ok() {
+                copied = true;
+                break;
             }
-            if !copied {
-                shared.set_step("core", "error", "LOCKED EXE");
-                return Err("Could not overwrite stalwart-rust-server.exe".into());
-            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
         }
+        if !copied {
+            shared.set_step("core", "error", "LOCKED EXE");
+            return Err("Could not overwrite stalwart-rust-server.exe".into());
+        }
+        let installed_server_mb = fs::metadata(&dst_server)
+            .map(|m| (m.len() as f64) / (1024.0 * 1024.0))
+            .unwrap_or(0.0);
         for sub in ["corset-ui", "skills", "config"] {
             let s = stage_dir.join(sub);
             if s.is_dir() {
                 copy_dir_recursive(&s, &shared.install_dir.join(sub))?;
             }
         }
+        shared.log(format!(
+            "Installed stalwart-rust-server.exe ({installed_server_mb:.1} MB) and corset-ui/."
+        ));
         for extra in [
             "stalwart-window.exe",
             "WebView2Loader.dll",
@@ -934,6 +949,11 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
         {
             let mut st = shared.ui_state.lock().unwrap();
             st.installed_version = Some(manifest.version.clone());
+            if let Some(comp) = st.components.iter_mut().find(|c| c.id == "core") {
+                comp.status = "installed".into();
+                comp.version = format!("v{}", manifest.version);
+                comp.detail = format!("stalwart-rust-server.exe ({installed_server_mb:.1} MB)");
+            }
             st.pct = 32;
             st.stage_message = format!("Installed Stalwart Corset v{}", manifest.version);
         }
@@ -1028,16 +1048,23 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
         shared.set_step("tor_cve", "done", "SKIPPED");
     }
 
-    // 4. Register scheduled task & Desktop/Start Menu shortcuts
+    // 4. Register Desktop/Start Menu shortcuts and logon autostart (Scheduled Task or Startup fallback)
     if opts.register_shortcuts {
         shared.set_step("shortcuts", "active", "REGISTERING");
         shared.ui_state.lock().unwrap().pct = 84;
-        if let Err(e) = register_windows_shortcuts_and_task(&shared.install_dir, shared.port).await {
-            shared.log(format!("Shortcut registration warning: {e}"));
-            shared.set_step("shortcuts", "error", "WARN");
-        } else {
-            shared.log("Registered logon task FalconTechnixStalwartCorset and Desktop shortcuts.");
-            shared.set_step("shortcuts", "done", "CREATED");
+        match register_windows_shortcuts_and_task(&shared.install_dir, shared.port).await {
+            Ok(mode_tag) => {
+                if mode_tag == "STARTUP" {
+                    shared.log("Created Desktop/Start Menu shortcuts + Startup folder autostart (non-admin mode).");
+                } else {
+                    shared.log("Registered logon task FalconTechnixStalwartCorset and Desktop/Start Menu shortcuts.");
+                }
+                shared.set_step("shortcuts", "done", mode_tag);
+            }
+            Err(e) => {
+                shared.log(format!("Shortcut registration warning: {e}"));
+                shared.set_step("shortcuts", "error", "WARN");
+            }
         }
     } else {
         shared.set_step("shortcuts", "done", "SKIPPED");
@@ -1047,9 +1074,9 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
     shared.set_step("verify", "active", "STARTING");
     shared.ui_state.lock().unwrap().pct = 92;
     start_server_service(&shared.install_dir, shared.port);
-    let healthy = wait_for_local_health(shared.port, 30).await;
+    let health_ver = wait_for_local_health(shared.port, 30).await;
 
-    if healthy {
+    if let Some(reported_ver) = health_ver {
         let _ = trigger_local_ui_reload(shared.port).await;
         shared.set_step("verify", "done", "ONLINE");
         {
@@ -1061,7 +1088,10 @@ async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Res
             st.mode_label = "COMPLETE".into();
             st.stage_message = "Stalwart Corset is installed, updated, and running.".into();
         }
-        shared.log("Health check passed on http://127.0.0.1:4173/api/status.");
+        shared.log(format!(
+            "Health check passed on http://127.0.0.1:{}/api/status ({reported_ver}).",
+            shared.port
+        ));
         if opts.launch_after {
             launch_installed_corset(&shared.install_dir, shared.port);
         }
@@ -1159,11 +1189,14 @@ fn stop_running_server_only() {
     let _ = cmd.output();
 }
 
-async fn register_windows_shortcuts_and_task(install_dir: &Path, port: u16) -> Result<(), String> {
+async fn register_windows_shortcuts_and_task(
+    install_dir: &Path,
+    port: u16,
+) -> Result<&'static str, String> {
     #[cfg(not(windows))]
     {
         let _ = (install_dir, port);
-        return Ok(());
+        return Ok("SKIPPED");
     }
     #[cfg(windows)]
     {
@@ -1176,19 +1209,16 @@ $srvExe = Join-Path $dir 'stalwart-rust-server.exe';
 $winExe = Join-Path $dir 'stalwart-window.exe';
 $updExe = Join-Path $dir 'Stalwart-Corset-Updater.exe';
 $taskArg = "--corset --headless --port {port} --ui-dir `"$uiDir`" --workspace `"$dir`"";
-$act = New-ScheduledTaskAction -Execute $srvExe -Argument $taskArg -WorkingDirectory $dir;
-$trig = New-ScheduledTaskTrigger -AtLogOn;
-$sett = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero);
-Register-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -Action $act -Trigger $trig -Settings $sett -Description 'Stalwart Corset Native Rust Engine' -Force | Out-Null;
 $desktop = [Environment]::GetFolderPath('Desktop');
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs';
+$startupDir = Join-Path $startMenu 'Startup';
 $wsh = New-Object -ComObject WScript.Shell;
 $appUrl = "http://127.0.0.1:{port}/?view=agent&onboarding=1";
 $ico = @((Join-Path $dir 'corset-v2.ico'),(Join-Path $dir 'stalwart-corset.ico'),(Join-Path $dir 'corset.ico')) | Where-Object {{ Test-Path $_ }} | Select-Object -First 1;
 foreach ($d in @($desktop, $startMenu)) {{
   if (-not (Test-Path $d)) {{ continue }}
   $lnk = $wsh.CreateShortcut((Join-Path $d 'Stalwart Corset.lnk'));
-  if (Test-Path $winExe) {{ $lnk.TargetPath = $winExe; $lnk.Arguments = "--url=$appUrl" }}
+  if (Test-Path $winExe) {{ $lnk.TargetPath = $winExe; $lnk.Arguments = $appUrl }}
   else {{ $lnk.TargetPath = $srvExe; $lnk.Arguments = "--launch-window --port {port} --ui-dir `"$uiDir`" --workspace `"$dir`"" }}
   $lnk.WorkingDirectory = $dir;
   if ($ico) {{ $lnk.IconLocation = "$ico,0" }}
@@ -1200,6 +1230,25 @@ if ((Test-Path $startMenu) -and (Test-Path $updExe)) {{
   $ulnk.WorkingDirectory = $dir;
   if ($ico) {{ $ulnk.IconLocation = "$ico,0" }}
   $ulnk.Save();
+}}
+$startupLnk = Join-Path $startupDir 'Stalwart Corset Background.lnk';
+try {{
+  $act = New-ScheduledTaskAction -Execute $srvExe -Argument $taskArg -WorkingDirectory $dir;
+  $trig = New-ScheduledTaskTrigger -AtLogOn;
+  $sett = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero);
+  Register-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -Action $act -Trigger $trig -Settings $sett -Description 'Stalwart Corset Native Rust Engine' -Force | Out-Null;
+  Remove-Item $startupLnk -Force -ErrorAction SilentlyContinue;
+  Write-Output 'AUTOSTART=TASK';
+}} catch {{
+  if (-not (Test-Path $startupDir)) {{ New-Item -ItemType Directory -Force -Path $startupDir | Out-Null }}
+  $slnk = $wsh.CreateShortcut($startupLnk);
+  $slnk.TargetPath = $srvExe;
+  $slnk.Arguments = $taskArg;
+  $slnk.WorkingDirectory = $dir;
+  $slnk.WindowStyle = 7;
+  if ($ico) {{ $slnk.IconLocation = "$ico,0" }}
+  $slnk.Save();
+  Write-Output 'AUTOSTART=STARTUP';
 }}"#
         );
         let (ok, out) = run_hidden_command(
@@ -1213,7 +1262,11 @@ if ((Test-Path $startMenu) -and (Test-Path $updExe)) {{
         if !ok {
             return Err(out);
         }
-        Ok(())
+        if out.contains("AUTOSTART=STARTUP") {
+            Ok("STARTUP")
+        } else {
+            Ok("TASK OK")
+        }
     }
 }
 
@@ -1239,20 +1292,25 @@ fn start_server_service(install_dir: &Path, port: u16) {
     let _ = cmd.spawn();
 }
 
-async fn wait_for_local_health(port: u16, attempts: usize) -> bool {
+async fn wait_for_local_health(port: u16, attempts: usize) -> Option<String> {
     let Ok(client) = Client::builder().timeout(Duration::from_secs(2)).build() else {
-        return false;
+        return None;
     };
     let url = format!("http://127.0.0.1:{port}/api/status");
     for _ in 0..attempts {
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
-                return true;
+                if let Ok(v) = resp.json::<serde_json::Value>().await {
+                    if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                        return Some(format!("v{ver}"));
+                    }
+                }
+                return Some("online".into());
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    false
+    None
 }
 
 async fn trigger_local_ui_reload(port: u16) -> Result<(), String> {
@@ -1272,7 +1330,7 @@ fn launch_installed_corset(install_dir: &Path, port: u16) {
     let win_exe = install_dir.join("stalwart-window.exe");
     if win_exe.is_file() {
         let _ = Command::new(&win_exe)
-            .arg(format!("--url={app_url}"))
+            .arg(&app_url)
             .current_dir(install_dir)
             .spawn();
         return;
@@ -1292,7 +1350,7 @@ fn open_standalone_ui_window(url: &str) {
                 let mut cmd = Command::new(exe);
                 cmd.args([
                     &format!("--app={url}"),
-                    "--window-size=680,820",
+                    "--window-size=900,720",
                     "--disable-features=msEdgeSidebarV2",
                 ]);
                 if cmd.spawn().is_ok() {

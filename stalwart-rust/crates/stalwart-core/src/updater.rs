@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const STALWART_VERSION: &str = "2.5.4";
+pub const STALWART_VERSION: &str = "2.5.5";
 pub const DEFAULT_UPDATE_FEED_URL: &str =
     "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json";
 pub const GITHUB_LATEST_API_URL: &str =
@@ -511,23 +511,47 @@ async fn fetch_text_any(target: &str) -> Result<String, String> {
     }
 }
 
-/// Fetches and parses a release manifest directly (with GitHub API fallback for `DEFAULT_UPDATE_FEED_URL`).
+/// Resolves a feed body; for GitHub's default latest URL, resolves the latest release tag via API
+/// first so `/releases/latest/download/releases.json` CDN caching never serves a stale manifest.
+async fn resolve_feed_body(feed: &str) -> Result<(String, String), String> {
+    if feed != DEFAULT_UPDATE_FEED_URL {
+        let body = fetch_text_any(feed).await?;
+        return Ok((feed.to_string(), body));
+    }
+
+    if let Ok(api_body) = fetch_text_any(GITHUB_LATEST_API_URL).await {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&api_body) {
+            if let Some(tag) = v
+                .get("tag_name")
+                .and_then(|x| x.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                let versioned_feed = format!(
+                    "https://github.com/sworrl/stalwart-companion/releases/download/{tag}/releases.json"
+                );
+                if let Ok(ver_body) = fetch_text_any(&versioned_feed).await {
+                    if parse_manifest(&ver_body).is_ok() {
+                        return Ok((versioned_feed, ver_body));
+                    }
+                }
+            }
+        }
+        return Ok((GITHUB_LATEST_API_URL.to_string(), api_body));
+    }
+
+    let body = fetch_text_any(feed).await?;
+    Ok((feed.to_string(), body))
+}
+
+/// Fetches and parses a release manifest directly (bypassing stale `/releases/latest` CDN redirects).
 pub async fn fetch_latest_manifest(feed_url: &str) -> Result<ReleaseManifestInfo, String> {
     let feed = if feed_url.trim().is_empty() {
         DEFAULT_UPDATE_FEED_URL
     } else {
         feed_url.trim()
     };
-    let (resolved_feed, raw) = match fetch_text_any(feed).await {
-        Ok(body) => (feed.to_string(), body),
-        Err(first_err) if feed == DEFAULT_UPDATE_FEED_URL => {
-            let api_body = fetch_text_any(GITHUB_LATEST_API_URL)
-                .await
-                .map_err(|api_err| format!("{first_err}; API fallback: {api_err}"))?;
-            (GITHUB_LATEST_API_URL.to_string(), api_body)
-        }
-        Err(e) => return Err(e),
-    };
+    let (resolved_feed, raw) = resolve_feed_body(feed).await?;
 
     let mut manifest = parse_manifest(&raw)?;
     let base_dir = resolved_feed
@@ -646,16 +670,7 @@ async fn fetch_and_parse_feed(
     if feed.is_empty() {
         return Err("Feed URL/path is empty".into());
     }
-    let (resolved_feed, raw) = match fetch_text_any(feed).await {
-        Ok(body) => (feed.to_string(), body),
-        Err(first_err) if feed == DEFAULT_UPDATE_FEED_URL => {
-            let api_body = fetch_text_any(GITHUB_LATEST_API_URL)
-                .await
-                .map_err(|api_err| format!("{first_err}; API fallback: {api_err}"))?;
-            (GITHUB_LATEST_API_URL.to_string(), api_body)
-        }
-        Err(e) => return Err(e),
-    };
+    let (resolved_feed, raw) = resolve_feed_body(feed).await?;
 
     let _ = fs::create_dir_all(updater_dir);
     let _ = fs::write(updater_dir.join("releases.json"), &raw);
@@ -858,12 +873,9 @@ pub fn maybe_run_apply_update(args: &[String]) -> Option<i32> {
     let _ = fs::remove_dir_all(&stage_dir);
     let _ = fs::create_dir_all(&stage_dir);
 
-    let archive_esc = archive_path.to_string_lossy().replace('\'', "''");
-    let stage_esc = stage_dir.to_string_lossy().replace('\'', "''");
-    if run_hidden_powershell(&format!(
-        "Expand-Archive -Path '{archive_esc}' -DestinationPath '{stage_esc}' -Force"
-    ))
-    .is_err()
+    if extract_zip_archive(&archive_path, &stage_dir).is_err()
+        || !stage_dir.join("stalwart-rust-server.exe").is_file()
+        || !stage_dir.join("corset-ui").join("index.html").is_file()
     {
         let _ = fs::write(updater_dir.join("self-update-done.txt"), "extract_failed\n");
         let _ = relaunch_server(&target_exe, port, &target_ui, &target_ws);
@@ -1018,9 +1030,71 @@ fn is_pid_running(pid: u32) -> bool {
     }
 }
 
+/// Extracts a ZIP archive into `dest` reliably on Windows regardless of `PSModulePath`
+/// (prefers native `tar.exe`, falls back to .NET `ZipFile::ExtractToDirectory`, and verifies
+/// at least one extracted entry exists).
+pub fn extract_zip_archive(archive: &Path, dest: &Path) -> Result<(), String> {
+    if !archive.is_file() {
+        return Err(format!("Archive does not exist: {}", archive.display()));
+    }
+    let _ = fs::remove_dir_all(dest);
+    fs::create_dir_all(dest).map_err(|e| format!("Create {}: {e}", dest.display()))?;
+
+    #[cfg(windows)]
+    {
+        let sys_tar = std::env::var_os("SystemRoot")
+            .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("tar.exe"));
+        let mut cmd = Command::new(&sys_tar);
+        cmd.arg("-xf").arg(archive).arg("-C").arg(dest);
+        configure_hidden_std(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            if out.status.success()
+                && fs::read_dir(dest)
+                    .map(|mut it| it.next().is_some())
+                    .unwrap_or(false)
+            {
+                return Ok(());
+            }
+        }
+
+        let arch_esc = archive.to_string_lossy().replace('\'', "''");
+        let dest_esc = dest.to_string_lossy().replace('\'', "''");
+        run_hidden_powershell(&format!(
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('{arch_esc}', '{dest_esc}')"
+        ))?;
+    }
+
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("unzip");
+        cmd.arg("-o").arg(archive).arg("-d").arg(dest);
+        let out = cmd.output().map_err(|e| format!("unzip: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("unzip failed: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+    }
+
+    if fs::read_dir(dest)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(true)
+    {
+        return Err(format!(
+            "Archive {} extracted zero files into {}",
+            archive.display(),
+            dest.display()
+        ));
+    }
+    Ok(())
+}
+
 fn run_hidden_powershell(script: &str) -> Result<String, String> {
     let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    let wrapped = format!("$ErrorActionPreference = 'Stop'; {script}");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &wrapped]);
+    // Strip PowerShell 7 PSModulePath so Windows PowerShell 5.1 modules load cleanly.
+    cmd.env_remove("PSModulePath");
     configure_hidden_std(&mut cmd);
     let out = cmd.output().map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1156,6 +1230,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(detect_installed_version(&dir).as_deref(), Some("2.5.0"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_zip_archive_extracts_and_rejects_corrupt_archives() {
+        let dir = std::env::temp_dir().join(format!("st_zip_ext_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("src");
+        let dst = dir.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("hello.txt"), b"corset-zip-ok").unwrap();
+
+        let valid_zip = dir.join("valid.zip");
+        let src_esc = src.to_string_lossy().replace('\'', "''");
+        let zip_esc = valid_zip.to_string_lossy().replace('\'', "''");
+        run_hidden_powershell(&format!(
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('{src_esc}', '{zip_esc}')"
+        ))
+        .unwrap();
+
+        extract_zip_archive(&valid_zip, &dst).unwrap();
+        assert_eq!(fs::read(dst.join("hello.txt")).unwrap(), b"corset-zip-ok");
+
+        let bad_zip = dir.join("corrupt.zip");
+        fs::write(&bad_zip, b"not-a-zip").unwrap();
+        assert!(extract_zip_archive(&bad_zip, &dir.join("dst_bad")).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

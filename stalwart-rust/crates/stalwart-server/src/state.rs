@@ -550,7 +550,7 @@ pub fn spawn_hidden_window(url: &str) -> bool {
                 if let Some(dir) = bin.parent() {
                     cmd.arg("/D").arg(dir);
                 }
-                cmd.arg(&bin).arg(format!("--url={url}"));
+                cmd.arg(&bin).arg(url);
                 configure_hidden_std(&mut cmd);
                 if cmd.spawn().is_ok() {
                     return true;
@@ -559,7 +559,7 @@ pub fn spawn_hidden_window(url: &str) -> bool {
             #[cfg(not(windows))]
             {
                 let mut cmd = std::process::Command::new(&bin);
-                cmd.arg(format!("--url={url}"));
+                cmd.arg(url);
                 if let Some(dir) = bin.parent() {
                     cmd.current_dir(dir);
                 }

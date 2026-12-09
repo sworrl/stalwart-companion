@@ -114,10 +114,22 @@ function Invoke-CorsetInstall {
   $act = New-ScheduledTaskAction -Execute $RustDst -Argument $taskArg -WorkingDirectory $InstallDir
   $trig = New-ScheduledTaskTrigger -AtLogOn
   $sett = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Hidden -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
+  $autoStartStartupLnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\Stalwart Corset Background.lnk"
   try {
     Register-ScheduledTask -TaskName "FalconTechnixStalwartCorset" -Action $act -Trigger $trig -Settings $sett -Description "Stalwart Corset Native Rust Engine" -Force | Out-Null
+    Remove-Item $autoStartStartupLnk -Force -ErrorAction SilentlyContinue
   } catch {
-    Write-Warning "Could not register Scheduled Task: $_"
+    try {
+      $wshAuto = New-Object -ComObject WScript.Shell
+      $slnk = $wshAuto.CreateShortcut($autoStartStartupLnk)
+      $slnk.TargetPath = $RustDst
+      $slnk.Arguments = $taskArg
+      $slnk.WorkingDirectory = $InstallDir
+      $slnk.WindowStyle = 7
+      $slnk.Save()
+    } catch {
+      Write-Warning "Could not register Scheduled Task or Startup shortcut: $_"
+    }
   }
 
   if ($ProgressRef) { $ProgressRef.step = 3; $ProgressRef.pct = 86; $ProgressRef.message = "Creating Desktop & Start Menu shortcuts with upgraded icons..." }
@@ -137,7 +149,7 @@ function Invoke-CorsetInstall {
       $lnk = $wsh.CreateShortcut((Join-Path $dir "Stalwart Corset.lnk"))
       if (Test-Path $winExe) {
         $lnk.TargetPath = $winExe
-        $lnk.Arguments = "--url=$appUrl"
+        $lnk.Arguments = $appUrl
       } else {
         $lnk.TargetPath = $RustDst
         $lnk.Arguments = "--launch-window --port $Port --ui-dir `"$uiDir`" --workspace `"$InstallDir`""
@@ -161,7 +173,7 @@ function Invoke-CorsetInstall {
     $updDir = Join-Path $InstallDir "state\updater"
     New-Item -ItemType Directory -Force -Path $updDir | Out-Null
     $updJson = @{
-      current_version = "2.5.4"
+      current_version = "2.5.5"
       channel = "stable"
       feed_url = "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json"
       auto_check = $true
@@ -201,7 +213,7 @@ if ($NoGui -or -not ([Environment]::UserInteractive)) {
     $winExe = Join-Path $InstallDir "stalwart-window.exe"
     $appUrl = "http://127.0.0.1:$Port/?view=agent&onboarding=1"
     if (Test-Path $winExe) {
-      Start-Process -FilePath $winExe -ArgumentList "--url=$appUrl" -WorkingDirectory $InstallDir -ErrorAction SilentlyContinue
+      Start-Process -FilePath $winExe -ArgumentList $appUrl -WorkingDirectory $InstallDir -ErrorAction SilentlyContinue
     } else {
       Start-Process $appUrl
     }
