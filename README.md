@@ -125,7 +125,11 @@ Double-click the **Stalwart Corset** icon on your Desktop (or open `http://127.0
 
 ### How to update
 
-Re-run `Install-Stalwart-Corset.bat` or run the PowerShell one-liner again. It updates the binaries and UI while keeping your local chats, CVE database, and optional profile.
+Stalwart Corset has a built-in SHA-256 updater ported from FOSSBooks:
+
+- It checks the GitHub `releases.json` feed silently at startup (after 5 seconds) and every 6 hours, lighting up the version badge in the bottom-right status bar (or via **Help -> Check for Updates**).
+- Clicking **Download & Install** fetches the release archive, checks its SHA-256 digest, snapshots a rollback backup under `backups/`, swaps files safely via `stalwart-updater.exe` without touching `state/` or closing your open window, verifies `/api/status`, and rolls back automatically if health checks fail.
+- You can still update manually anytime by re-running `Install-Stalwart-Corset.bat` or the PowerShell one-liner; both preserve your chats, CVE database, and optional profile.
 
 ### Common fixes
 
@@ -217,6 +221,7 @@ Inside `stalwart-core`, modules are split cleanly by job:
 - `cve_db.rs` keeps a local CVE + CISA KEV store synced from CISA KEV, NVD API 2.0, CIRCL, FIRST EPSS, and OSV, ranked locally with BM25 + 3-gram scoring.
 - `setup.rs` detects AMD, NVIDIA, and Intel GPU VRAM (using `nvidia-smi` or Windows 64-bit PCI adapter registry with CPU fallback), checks WebView2 and Ollama, pulls tier-matched models, sets `OLLAMA_CONTEXT_LENGTH=16384`, installs Tor, and streams setup progress.
 - `gamemode.rs` and `telemetry.rs` back 1-click Gaming Mode (evicting Ollama VRAM and pausing background sweeps) plus live GPU/RAM/CPU/thermal telemetry (`GET /api/vram`, `GET /api/corset/telemetry`).
+- `updater.rs` implements the built-in GitHub/feed self-updater (`UpdaterManager`, `check_now`, `verify_staged_asset`, and `maybe_run_apply_update`) supporting both `releases.json` manifests and GitHub Releases API responses with SHA-256 verification and automatic backup/rollback.
 - `workspace.rs`, `state_store.rs`, `weather.rs`, `tripwire.rs`, and `process.rs` handle scoped workspace file operations, `state/corset/state.json` persistence, ambient weather/chroma state, stream safety checks, and zero-console Windows subprocesses.
 
 ### Privacy, Search Backends, and Routing Explained
@@ -248,7 +253,7 @@ Inside `stalwart-server/src/tools.rs`, the model can call structured tools acros
 - `stalwart-gguf` and `tools/gguf_guard.py` (tested by `tools/test_gguf_guard.py`) audit local Ollama GGUF blobs and manifests: publisher blocklists, header/count bounds, trailing bytes after tensor data, Jinja chat template risk checks, and SHA-256 digests.
 - `tripwire.rs` monitors live model stream output for unprompted remote script-execution injection (`irm ... | iex`, encoded PowerShell, `FromBase64String`, etc.) outside direct user instructions.
 - `tools/safe_self_modify.ps1` (`-Mode verify`, `deploy`, or `rollback`) runs `tools/validate_ui.py` and `cargo test --workspace`, compiles release `stalwart-server.exe`, snapshots a backup under `%LOCALAPPDATA%\Programs\FalconTechnix\Stalwart\backups\`, swaps the binary and UI without touching `state/corset/state.json` or killing `stalwart-window.exe`, checks `http://127.0.0.1:4173/api/status`, pushes `/api/corset/ui/reload`, and rolls back automatically on failure.
-- `installer/build-release.ps1` packages the release Rust server, `corset-ui/`, `skills/`, `config/`, and WebView2 host binaries (`stalwart-window.exe` + `WebView2Loader.dll`), scans every staged file for accidental host paths or secrets, writes `Stalwart-Corset-v<ver>-win64.zip`, and outputs `SHA256SUMS.txt`. `install.ps1` and `installer/Install-Stalwart-Corset.bat` fetch that release and invoke `installer/install-stalwart-corset.ps1` (serving `installer/installer-ui.html` during interactive setup).
+- `installer/build-release.ps1` packages the release Rust server, `corset-ui/`, `skills/`, `config/`, and WebView2 host binaries (`stalwart-window.exe` + `WebView2Loader.dll`), scans every staged file for accidental host paths or secrets, writes `Stalwart-Corset-v<ver>-win64.zip`, `SHA256SUMS.txt`, and `releases.json`. `install.ps1` and `installer/Install-Stalwart-Corset.bat` fetch that release and invoke `installer/install-stalwart-corset.ps1` (serving `installer/installer-ui.html` during interactive setup).
 
 ### On-Disk Install Layout
 
@@ -264,6 +269,7 @@ After installation on Windows, runtime files live under `%LOCALAPPDATA%\Programs
 +-- backups\                      # Pre-deploy rollback snapshots + LATEST.txt
 \-- state\
     +-- corset\state.json         # Conversations, workspaces, automations, optional operator_profile
+    +-- updater\                  # Self-updater settings, cached releases.json, staged zips
     +-- privacy\                  # Routing config + redacted Usenet config (usenet.json)
     +-- self-improve\             # Offline evolution journal (journal.json)
     \-- cve_db\                   # Synced local CVE + CISA KEV + EPSS index

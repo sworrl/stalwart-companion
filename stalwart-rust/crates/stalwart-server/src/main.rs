@@ -45,8 +45,19 @@ struct Cli {
     skip_model_pull: bool,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(code) = stalwart_core::maybe_run_apply_update(&raw_args) {
+        std::process::exit(code);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to start Tokio runtime");
+    rt.block_on(async_main());
+}
+
+async fn async_main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -195,6 +206,26 @@ async fn main() {
                 evo_state.broadcast_event(serde_json::json!({ "type": "self_improve", "state": snap }));
             }
             tokio::time::sleep(Duration::from_secs(90)).await;
+        }
+    });
+
+    // Background Release Updater check: silent startup check after 5s, then every 6 hours
+    let upd_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        loop {
+            let auto_on = upd_state.updater.status_snapshot().settings.auto_check;
+            if auto_on && !upd_state.gamemode.is_active() {
+                if let Ok(st) = upd_state.updater.check_now().await {
+                    if st.update_available {
+                        upd_state.broadcast_event(serde_json::json!({
+                            "type": "updater_status",
+                            "updater": st,
+                        }));
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(21_600)).await;
         }
     });
 

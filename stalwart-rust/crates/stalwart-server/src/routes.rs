@@ -34,7 +34,7 @@ use stalwart_core::{
     run_setup, save_managed_skill, scan_workspace_problems, usenet_provider_presets,
     write_workspace_file_sync, BrowserActionReq, ChatMessage, ChatOptions, CorsetAutomation,
     CorsetJob, CorsetOperatorProfile, CorsetSkill, CorsetWorkspace, MuxActionReq, MuxOpenReq,
-    ResearchIntent, UsenetConfigUpdate, gather_setup_status, DEFAULT_NUM_CTX,
+    ResearchIntent, UsenetConfigUpdate, gather_setup_status, DEFAULT_NUM_CTX, STALWART_VERSION,
 };
 use stalwart_gguf::{sanitize_gguf, scan_ollama_store};
 use std::collections::HashMap;
@@ -111,6 +111,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/corset/window", post(handle_window))
         .route("/api/corset/ui/reload", post(handle_ui_reload))
         .route("/api/corset/maintenance/pre-update", post(handle_pre_update))
+        .route("/api/corset/updater/status", get(handle_updater_status))
+        .route("/api/corset/updater/check", post(handle_updater_check))
+        .route("/api/corset/updater/settings", post(handle_updater_settings))
+        .route("/api/corset/updater/install", post(handle_updater_install))
         .route("/api/corset/terminal", post(handle_terminal))
         .route("/api/corset/approve", post(handle_approve))
         .route("/api/corset/search", post(handle_search))
@@ -297,11 +301,13 @@ async fn handle_status(State(state): State<Arc<AppState>>) -> Json<Value> {
         "ok": true,
         "engine": "rust",
         "engine_label": "Native Rust Engine",
+        "version": STALWART_VERSION,
         "persona": "hione",
         "model": state.ollama.select_model(&state.runtime.lock().unwrap().preferred_model, "", false),
         "loaded_models": tel.gpu.loaded_models,
         "work_dir": clean_path_string(&work_dir),
         "telemetry": tel,
+        "updater": state.updater.status_snapshot(),
     }))
 }
 
@@ -397,6 +403,7 @@ async fn handle_bootstrap(State(state): State<Arc<AppState>>) -> Json<Value> {
         "connected": true,
         "engine": "rust",
         "engine_label": "Native Rust Engine",
+        "version": STALWART_VERSION,
         "ollama_online": ollama_online,
         "work_dir": clean_path_string(&work_dir),
         "repo_dir": clean_path_string(&repo_dir),
@@ -425,6 +432,7 @@ async fn handle_bootstrap(State(state): State<Arc<AppState>>) -> Json<Value> {
         "self_improve": state.evolution.snapshot(gaming_mode),
         "self_tasks": state.selftasks.list_tasks(),
         "agent_tools": state.selftasks.list_tools(),
+        "updater": state.updater.status_snapshot(),
     }))
 }
 
@@ -1720,6 +1728,7 @@ async fn handle_telemetry(State(state): State<Arc<AppState>>) -> Json<Value> {
         "self_improve": state.evolution.snapshot(gaming_mode),
         "self_tasks": state.selftasks.list_tasks(),
         "agent_tools": state.selftasks.list_tools(),
+        "updater": state.updater.status_snapshot(),
     }))
 }
 
@@ -4237,5 +4246,90 @@ async fn handle_skills_delete(
             Json(json!({ "ok": deleted, "skills": skills, "counts": counts }))
         }
         Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct UpdaterSettingsReq {
+    #[serde(default)]
+    feed_url: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    auto_check: Option<bool>,
+}
+
+async fn handle_updater_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "version": STALWART_VERSION,
+        "updater": state.updater.status_snapshot(),
+    }))
+}
+
+async fn handle_updater_settings(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpdaterSettingsReq>,
+) -> Json<Value> {
+    match state
+        .updater
+        .update_settings(req.feed_url, req.channel, req.auto_check)
+    {
+        Ok(updater) => {
+            state.broadcast_event(json!({ "type": "updater_status", "updater": updater }));
+            Json(json!({ "ok": true, "updater": updater }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn handle_updater_check(
+    State(state): State<Arc<AppState>>,
+    req_opt: Option<Json<UpdaterSettingsReq>>,
+) -> Json<Value> {
+    if let Some(Json(req)) = req_opt {
+        if let Err(e) = state
+            .updater
+            .update_settings(req.feed_url, req.channel, req.auto_check)
+        {
+            return Json(json!({ "ok": false, "error": e }));
+        }
+    }
+    match state.updater.check_now().await {
+        Ok(updater) => {
+            state.broadcast_event(json!({ "type": "updater_status", "updater": updater }));
+            Json(json!({ "ok": true, "updater": updater }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e, "updater": state.updater.status_snapshot() })),
+    }
+}
+
+async fn handle_updater_install(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let work_dir = state.runtime.lock().unwrap().work_dir.clone();
+    let ui_dir = state.config.ui_dir.clone();
+    let port = state.config.port;
+    match state
+        .updater
+        .download_and_launch_helper(port, &ui_dir, &work_dir)
+        .await
+    {
+        Ok(updater) => {
+            state.broadcast_event(json!({ "type": "updater_status", "updater": updater }));
+            // Exit shortly after response flushes so stalwart-updater.exe can swap the unlocked binary.
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+                std::process::exit(0);
+            });
+            Json(json!({
+                "ok": true,
+                "restarting": true,
+                "updater": updater,
+            }))
+        }
+        Err(e) => Json(json!({
+            "ok": false,
+            "error": e,
+            "updater": state.updater.status_snapshot(),
+        })),
     }
 }

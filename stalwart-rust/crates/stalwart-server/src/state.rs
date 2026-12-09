@@ -8,7 +8,7 @@ use stalwart_core::{
     configure_hidden_std, list_git_branches, run_hidden_command, BrowserController,
     CorsetPersistedState, CveDatabase, GameModeManager, HandoffEvent, NetworkMuxer, OllamaClient,
     PrivacyManager, SearchEngine, SetupLiveProgress, StateStore, TelemetryCollector,
-    TelemetrySnapshot, UsenetManager, WeatherService, DEFAULT_NUM_CTX,
+    TelemetrySnapshot, UpdaterManager, UsenetManager, WeatherService, DEFAULT_NUM_CTX,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -108,6 +108,7 @@ pub struct AppState {
     pub evolution: Arc<EvolutionEngine>,
     pub selftasks: Arc<SelfTaskEngine>,
     pub gamemode: GameModeManager,
+    pub updater: Arc<UpdaterManager>,
     pub store: StateStore,
     pub events_tx: broadcast::Sender<Value>,
     pub setup_running: Arc<AtomicBool>,
@@ -140,6 +141,7 @@ impl AppState {
         let orchestrator = OrchestratorEngine::new();
         let evolution = Arc::new(EvolutionEngine::new(&config.repo_dir));
         let selftasks = SelfTaskEngine::new(&config.repo_dir);
+        let updater = Arc::new(UpdaterManager::new(&config.repo_dir));
         let (events_tx, _) = broadcast::channel(256);
 
         let now = Local::now().format("%H:%M:%S").to_string();
@@ -181,6 +183,7 @@ impl AppState {
             evolution,
             selftasks,
             gamemode,
+            updater,
             store,
             events_tx,
             setup_running: Arc::new(AtomicBool::new(false)),

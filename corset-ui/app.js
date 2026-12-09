@@ -663,6 +663,7 @@ const state = {
   activeTaskDossierId: localStorage.getItem('corset.activeTaskDossierId') || '',
   dossierReturnView: 'evolution',
   hotReloadPending: null,
+  updater: null,
   nebula: {
     mounted: savedNebula.mounted !== false,
     autoSpeak: savedNebula.autoSpeak !== false,
@@ -9365,6 +9366,10 @@ async function bootstrapFromBackend() {
       state.operatorProfile = { ...state.operatorProfile, ...data.operator_profile };
       try { localStorage.setItem('corset.operatorProfile', JSON.stringify(state.operatorProfile)); } catch {}
     }
+    if (data.updater) {
+      state.updater = data.updater;
+      renderAppUpdateChip();
+    }
 
     // Workspaces — auto-heal if Windows Startup launched service in C:\Windows\system32
     if (Array.isArray(data.workspaces) && data.workspaces.length) {
@@ -12578,6 +12583,7 @@ function openMenu(kind, anchor) {
       { icon: 'split', label: 'New Window', action: 'new-window' },
     ],
     help: [
+      { icon: 'download', label: 'Check for Updates…', action: 'open-updater-modal' },
       { icon: 'keyboard', label: 'Keyboard Shortcuts', action: 'shortcuts' },
       { icon: 'shield', label: 'Approval Rules', action: 'approval-rules' },
       { icon: 'play', label: 'Replay Boot Diagnostics Splash', action: 'boot-splash' },
@@ -13194,6 +13200,7 @@ document.addEventListener('click', (e) => {
       case 'heal-anon-transport': triggerAutoHealAnon(false); break;
       case 'open-mux-modal': openMuxModal(); break;
       case 'open-setup-modal': openSetupModal(true); break;
+      case 'open-updater-modal': openUpdaterModal(); break;
       case 'close-setup-modal': closeSetupModal(); break;
       case 'run-prereq-setup': triggerPrereqSetupRun(); break;
       case 'toggle-orchestrator-mode': {
@@ -14866,6 +14873,15 @@ function connectLiveEventBus() {
         return;
       }
 
+      if (ev.type === 'updater_status' && ev.updater) {
+        state.updater = ev.updater;
+        renderAppUpdateChip();
+        if (ev.updater.update_available && ev.updater.latest_release?.version) {
+          toast(`Stalwart Corset v${ev.updater.latest_release.version} is available — click v${ev.updater.current_version} in the bottom bar to update.`, 'ok');
+        }
+        return;
+      }
+
       if (ev.type === 'file_saved' && ev.file) {
         const key = String(ev.file.path || ev.path || '').replace(/\\/g, '/');
         if (key && !key.startsWith('state/') && !key.startsWith('.stalwart/')) {
@@ -15311,6 +15327,157 @@ function renderUiUpdateChip() {
   chip.hidden = false;
   chip.textContent = `Update ready · ${pending.file === 'styles.css' ? 'CSS' : 'JS'} · Apply`;
   chip.title = `UI update parked: ${pending.file}. Apply when you are ready.`;
+}
+
+function renderAppUpdateChip() {
+  const chip = $('#appUpdateChip');
+  if (!chip) return;
+  const u = state.updater;
+  const cur = u?.current_version || '2.5.2';
+  const nextVer = u?.update_available ? u?.latest_release?.version : '';
+  chip.classList.toggle('has-update', !!nextVer);
+  chip.textContent = nextVer ? `Update v${nextVer}` : `v${cur}`;
+  chip.title = nextVer
+    ? `Update available: v${nextVer} (installed v${cur}). Click to review notes and install.`
+    : (u?.status_message || `Installed v${cur}. Click to check GitHub releases.`);
+}
+
+async function openUpdaterModal() {
+  try {
+    const r = await fetch('/api/corset/updater/status');
+    if (r.ok) {
+      const d = await r.json();
+      if (d?.updater) {
+        state.updater = d.updater;
+        renderAppUpdateChip();
+      }
+    }
+  } catch {}
+
+  const u = state.updater || {};
+  const cfg = u.settings || {};
+  const rel = u.latest_release || null;
+  const hasUpd = !!(u.update_available && rel);
+  const relAsset = rel?.assets?.find((a) => String(a.name || '').endsWith('.zip')) || rel?.assets?.[0] || null;
+  const statusBanner = hasUpd
+    ? `<div class="osint-cell" style="border-color:rgba(76,230,176,0.45);background:rgba(76,230,176,0.08)"><div class="osint-cell-label">UPDATE AVAILABLE</div><div class="osint-cell-val"><strong>v${esc(rel.version)}</strong> (${esc(rel.channel || 'stable')}) · ${esc(rel.published_at || '')}<br>${relAsset ? `Asset: <code>${esc(relAsset.name)}</code>${relAsset.sha256 ? ` · SHA-256: <code>${esc(relAsset.sha256.slice(0, 16))}…</code>` : ''}` : ''}</div>${rel.notes ? `<div style="margin-top:6px;font-size:11.5px;white-space:pre-wrap;opacity:0.9;max-height:110px;overflow:auto">${esc(rel.notes)}</div>` : ''}</div>`
+    : `<div class="osint-cell"><div class="osint-cell-label">CURRENT STATUS</div><div class="osint-cell-val"><strong>v${esc(u.current_version || '2.5.2')}</strong> · ${esc(u.status_message || 'Up to date')}${u.last_error ? `<br><span style="color:var(--red)">${esc(u.last_error)}</span>` : ''}</div></div>`;
+
+  const body = `
+    <div style="display:flex;flex-direction:column;gap:10px">
+      ${statusBanner}
+      <div class="form-grid">
+        <div class="form-row form-row-full">
+          <label for="updFeedUrl">Release Feed URL (releases.json or local path)</label>
+          <input id="updFeedUrl" type="text" value="${esc(cfg.feed_url || 'https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json')}">
+        </div>
+        <div class="form-row">
+          <label for="updChannel">Channel</label>
+          <input id="updChannel" type="text" value="${esc(cfg.channel || 'stable')}">
+        </div>
+        <div class="form-row" style="display:flex;align-items:center;gap:8px;padding-top:20px">
+          <input id="updAutoCheck" type="checkbox" ${cfg.auto_check !== false ? 'checked' : ''} style="width:auto">
+          <label for="updAutoCheck" style="margin:0;cursor:pointer">Auto-check on startup &amp; every 6h</label>
+        </div>
+      </div>
+      <div class="osint-cell" style="font-size:11px;opacity:0.86">
+        How updates install safely: downloads the release archive, checks SHA-256 integrity, backs up the current binary &amp; UI to <code>backups/</code>, swaps files via <code>stalwart-updater.exe</code> without touching <code>state/</code>, and automatically rolls back if health checks fail.
+      </div>
+      <div class="form-actions" style="justify-content:space-between">
+        <button type="button" class="btn" id="updCheckBtn">${icon('refresh')}<span>Check for Updates</span></button>
+        ${hasUpd ? `<button type="button" class="btn btn-primary" id="updInstallBtn">${icon('download')}<span>Download &amp; Install v${esc(rel.version)}</span></button>` : `<button type="button" class="btn" id="updSaveBtn">Save Settings</button>`}
+      </div>
+    </div>`;
+
+  openSheet('Stalwart Corset Self-Updater', body, {
+    icon: 'download',
+    subtitle: `Installed v${u.current_version || '2.5.2'} · GitHub Releases SHA-256 Verifier & Rollback Swapper`,
+    width: 600,
+  });
+
+  const collectCfg = () => ({
+    feed_url: ($('#updFeedUrl')?.value || '').trim(),
+    channel: ($('#updChannel')?.value || 'stable').trim(),
+    auto_check: !!$('#updAutoCheck')?.checked,
+  });
+
+  $('#updSaveBtn')?.addEventListener('click', async () => {
+    const res = await fetch('/api/corset/updater/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(collectCfg()),
+    });
+    const d = await res.json().catch(() => null);
+    if (d?.ok && d.updater) {
+      state.updater = d.updater;
+      renderAppUpdateChip();
+      toast('Updater settings saved', 'ok');
+    } else {
+      toast(d?.error || 'Failed to save updater settings', 'warn');
+    }
+  });
+
+  $('#updCheckBtn')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.innerHTML = '<span>Checking…</span>';
+    try {
+      const res = await fetch('/api/corset/updater/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(collectCfg()),
+      });
+      const d = await res.json().catch(() => null);
+      if (d?.updater) {
+        state.updater = d.updater;
+        renderAppUpdateChip();
+        closeSheet();
+        openUpdaterModal();
+        toast(d.updater.status_message || 'Update check complete', d.updater.update_available ? 'ok' : '');
+      }
+    } catch (err) {
+      toast(`Update check failed: ${err.message}`, 'warn');
+      btn.disabled = false;
+      btn.innerHTML = '<span>Check for Updates</span>';
+    }
+  });
+
+  $('#updInstallBtn')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.innerHTML = '<span>Downloading &amp; Verifying SHA-256…</span>';
+    try {
+      const res = await fetch('/api/corset/updater/install', { method: 'POST' });
+      const d = await res.json().catch(() => null);
+      if (!d?.ok) {
+        toast(d?.error || 'Update install failed', 'error');
+        btn.disabled = false;
+        btn.innerHTML = '<span>Retry Install</span>';
+        return;
+      }
+      toast('Verified archive & launched swapper — restarting backend cleanly…', 'ok');
+      closeSheet();
+      const targetVer = d.updater?.latest_release?.version || '';
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 750));
+        try {
+          const stRes = await fetch('/api/status', { cache: 'no-store' });
+          if (stRes.ok) {
+            const stJson = await stRes.json();
+            if (!targetVer || stJson.version === targetVer || i > 3) {
+              window.location.reload();
+              return;
+            }
+          }
+        } catch {}
+      }
+      toast('Server restart took longer than expected — refresh once ready.', 'warn');
+    } catch (err) {
+      toast(`Install error: ${err.message}`, 'warn');
+      btn.disabled = false;
+      btn.innerHTML = '<span>Retry Install</span>';
+    }
+  });
 }
 
 async function applyUiUpdate(silent = false) {
@@ -17807,6 +17974,7 @@ function init() {
   syncNebula();
   updateLinkUI();
   renderUiUpdateChip();
+  renderAppUpdateChip();
   if ('speechSynthesis' in window) {
     try { window.speechSynthesis.onvoiceschanged = () => { pickNebulaVoice(); syncNebula(); }; pickNebulaVoice(); } catch {}
   }

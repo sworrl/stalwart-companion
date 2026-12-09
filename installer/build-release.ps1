@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = "2.5.1"
+  [string]$Version = "2.5.2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -175,4 +175,31 @@ $hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -Path (Join-Path $DistRoot "SHA256SUMS.txt") -Value "$hash  $PkgName.zip" -Encoding ASCII
 
 $item = Get-Item $ZipPath
+$repoSlug = "sworrl/stalwart-companion"
+$sumsHash = (Get-FileHash (Join-Path $DistRoot "SHA256SUMS.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
+$sumsItem = Get-Item (Join-Path $DistRoot "SHA256SUMS.txt")
+$manifestObj = [ordered]@{
+  version = $Version
+  tag = "v$Version"
+  channel = "stable"
+  published_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+  notes = "Stalwart Corset v$Version Windows x64 release (GNU AGPL-3.0)."
+  assets = @(
+    [ordered]@{
+      name = "$PkgName.zip"
+      size = [uint64]$item.Length
+      url = "https://github.com/$repoSlug/releases/download/v$Version/$PkgName.zip"
+      sha256 = $hash
+    },
+    [ordered]@{
+      name = "SHA256SUMS.txt"
+      size = [uint64]$sumsItem.Length
+      url = "https://github.com/$repoSlug/releases/download/v$Version/SHA256SUMS.txt"
+      sha256 = $sumsHash
+    }
+  )
+}
+$manifestJson = $manifestObj | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $DistRoot "releases.json"), $manifestJson, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host "Built release archive: $($item.FullName) ($([math]::Round($item.Length / 1MB, 2)) MB) SHA256=$hash"

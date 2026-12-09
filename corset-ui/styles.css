@@ -6476,6 +6476,7 @@ body.no-animations * {
 }
 
 .setup-chip,
+.app-update-chip,
 .privacy-chip,
 .mux-chip {
   font-size: 11px;
@@ -6485,6 +6486,11 @@ body.no-animations * {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.04);
   cursor: pointer;
+}
+.app-update-chip.has-update {
+  border-color: rgba(76, 230, 176, 0.58);
+  background: rgba(76, 230, 176, 0.14);
+  color: #86efac;
 }
 .privacy-chip.is-clandestine {
   border-color: rgba(168, 85, 247, 0.55);

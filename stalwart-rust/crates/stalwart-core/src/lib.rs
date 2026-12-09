@@ -13,6 +13,7 @@ pub mod setup;
 pub mod state_store;
 pub mod telemetry;
 pub mod tripwire;
+pub mod updater;
 pub mod usenet;
 pub mod weather;
 pub mod workspace;
@@ -61,6 +62,12 @@ pub use telemetry::{
     CpuTelemetry, GpuTelemetry, HandoffEvent, NpuTelemetry, TelemetryCollector, TelemetrySnapshot,
 };
 pub use tripwire::{inspect_stream_chunk, PoisonHit};
+pub use updater::{
+    compare_versions, maybe_run_apply_update, parse_manifest, parse_sha256sums_for_asset,
+    pick_preferred_asset, sha256_file, verify_staged_asset, ReleaseAssetInfo, ReleaseManifestInfo,
+    UpdaterManager, UpdaterSettings, UpdaterStatus, DEFAULT_UPDATE_FEED_URL, GITHUB_LATEST_API_URL,
+    STALWART_VERSION,
+};
 pub use weather::{
     beaconfix_data_dir, map_wmo_code, offline_fallback_weather, read_beaconfix_snapshot,
     BeaconFixLocation, WeatherService, WeatherSnapshot,
