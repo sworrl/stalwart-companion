@@ -59,7 +59,8 @@ pub use setup::{
     SetupComponentStatus, SetupLiveProgress, SetupRunReport, SetupStatus,
 };
 pub use state_store::{
-    CorsetAutomation, CorsetJob, CorsetOperatorProfile, CorsetPersistedState, StateStore,
+    compute_onboarding_status, CorsetAutomation, CorsetJob, CorsetOperatorProfile,
+    CorsetPersistedState, OnboardingChecklistItem, OnboardingStatus, StateStore,
 };
 pub use telemetry::{
     CpuTelemetry, GpuTelemetry, HandoffEvent, NpuTelemetry, TelemetryCollector, TelemetrySnapshot,
@@ -73,8 +74,9 @@ pub use updater::{
     DEFAULT_UPDATE_FEED_URL, GITHUB_LATEST_API_URL, STALWART_VERSION,
 };
 pub use weather::{
-    beaconfix_data_dir, map_wmo_code, offline_fallback_weather, read_beaconfix_snapshot,
-    BeaconFixLocation, WeatherService, WeatherSnapshot,
+    beaconfix_data_dir, detect_auto_geo, geocode_place_name, map_wmo_code, offline_fallback_weather,
+    parse_auto_geo_json, read_beaconfix_snapshot, AutoGeoFix, BeaconFixLocation, WeatherService,
+    WeatherSnapshot,
 };
 pub use workspace::{
     build_workspace_tree, classify_viewer_and_mime, delete_managed_skill, detect_file_lang,

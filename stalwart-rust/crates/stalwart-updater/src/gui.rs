@@ -1,3 +1,7 @@
+use crate::tray::{
+    is_windows_startup_enabled, restore_main_window, set_windows_startup_enabled, start_tray,
+    TrayController, TrayEvent, MAIN_WINDOW_TITLE,
+};
 use crate::{
     launch_installed_corset, probe_environment, run_reinstall_pipeline, run_unified_pipeline,
     run_uninstall, AppUiState, ComponentInventoryItem, InstallMode, RunOptions, SharedState,
@@ -53,6 +57,11 @@ struct UpdaterGuiApp {
     pending_confirm: Option<ConfirmAction>,
     uninstall_wipe_data: bool,
     started_at: Instant,
+    tray: Option<TrayController>,
+    start_in_tray: bool,
+    applied_initial_tray_hide: bool,
+    hid_to_tray_once: bool,
+    explicit_exit: bool,
     screenshot_out: Option<PathBuf>,
     screenshot_frames: usize,
     screenshot_requested: bool,
@@ -62,6 +71,7 @@ impl UpdaterGuiApp {
     fn new(
         shared: Arc<SharedState>,
         rt: tokio::runtime::Runtime,
+        start_in_tray: bool,
         screenshot_out: Option<PathBuf>,
     ) -> Self {
         let initial_feed = shared.ui_state.lock().unwrap().feed_url.clone();
@@ -78,9 +88,30 @@ impl UpdaterGuiApp {
             pending_confirm: None,
             uninstall_wipe_data: false,
             started_at: Instant::now(),
+            tray: None,
+            start_in_tray,
+            applied_initial_tray_hide: false,
+            hid_to_tray_once: false,
+            explicit_exit: false,
             screenshot_out,
             screenshot_frames: 0,
             screenshot_requested: false,
+        }
+    }
+
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        if let Some(t) = &self.tray {
+            if !self.hid_to_tray_once {
+                self.hid_to_tray_once = true;
+                t.notify_balloon(
+                    "Stalwart Corset Launcher in Tray",
+                    "Still running in your system tray to launch Corset and alert on new releases.",
+                );
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            self.explicit_exit = true;
+            std::process::exit(0);
         }
     }
 
@@ -399,7 +430,7 @@ impl UpdaterGuiApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if win_chrome_btn(ui, WinBtn::Close).clicked() {
-                            std::process::exit(0);
+                            self.hide_to_tray(ctx);
                         }
                         let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                         if win_chrome_btn(ui, WinBtn::Maximize).clicked() {
@@ -536,6 +567,15 @@ impl UpdaterGuiApp {
                             )
                             .on_hover_text(&snap.latest_sha256);
                         }
+                        if self.tray.is_some() {
+                            ui.label(
+                                RichText::new("TRAY ACTIVE")
+                                    .monospace()
+                                    .size(9.5)
+                                    .color(ACCENT_GREEN_SOFT),
+                            )
+                            .on_hover_text("Sitting in system tray to launch Corset and alert on new releases");
+                        }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let inst_label = match snap.installed_version.as_deref() {
@@ -606,14 +646,23 @@ impl UpdaterGuiApp {
                                 }
                             }
 
-                            let close_btn =
-                                egui::Button::new(RichText::new("Close").size(12.0).color(TEXT_PRIMARY))
-                                    .fill(BG_BUTTON)
-                                    .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
-                                    .corner_radius(CornerRadius::same(7))
-                                    .min_size(Vec2::new(68.0, 28.0));
+                            let close_label = if self.tray.is_some() {
+                                "Hide to Tray"
+                            } else {
+                                "Close"
+                            };
+                            let close_btn = egui::Button::new(
+                                RichText::new(close_label).size(12.0).color(TEXT_PRIMARY),
+                            )
+                            .fill(BG_BUTTON)
+                            .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
+                            .corner_radius(CornerRadius::same(7))
+                            .min_size(Vec2::new(
+                                if self.tray.is_some() { 94.0 } else { 68.0 },
+                                28.0,
+                            ));
                             if ui.add(close_btn).clicked() {
-                                std::process::exit(0);
+                                self.hide_to_tray(ctx);
                             }
                         });
                     });
@@ -966,10 +1015,129 @@ impl eframe::App for UpdaterGuiApp {
             Self::apply_theme(ctx);
             self.emblem = load_texture(ctx, "corset-emblem", EMBLEM_PNG);
             *self.shared.repaint_ctx.lock().unwrap() = Some(ctx.clone());
+            if self.screenshot_out.is_none() && self.tray.is_none() {
+                let ctrl = start_tray(
+                    ctx.clone(),
+                    self.shared.install_dir.clone(),
+                    self.shared.port,
+                );
+                let info = ctrl.info();
+                self.shared.tray_hwnd.store(ctrl.hwnd(), Ordering::Relaxed);
+                if info.nim_add_ok {
+                    self.shared.log(format!(
+                        "System tray launcher armed (HWND 0x{:x}, HICON 0x{:x}).",
+                        info.hwnd, info.hicon
+                    ));
+                } else if !info.shell_tray_found {
+                    self.shared
+                        .log("Tray controller ready (Explorer host absent).");
+                } else {
+                    self.shared.log(format!(
+                        "System tray registration warning (err={}).",
+                        info.last_error
+                    ));
+                }
+                self.tray = Some(ctrl);
+            }
+        }
+
+        if self.start_in_tray && !self.applied_initial_tray_hide {
+            if let Some(t) = &self.tray {
+                self.applied_initial_tray_hide = true;
+                self.hid_to_tray_once = true;
+                t.notify_balloon(
+                    "Stalwart Corset Launcher active in tray",
+                    "Watching GitHub Releases for updates. Click or right-click this icon anytime.",
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+        }
+
+        if self.tray.is_some()
+            && !self.explicit_exit
+            && self.screenshot_out.is_none()
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_to_tray(ctx);
+        }
+
+        let tray_events = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
+        for ev in tray_events {
+            match ev {
+                TrayEvent::OpenWindow => {
+                    restore_main_window();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayEvent::LaunchCorset => {
+                    self.shared.log("Launched Stalwart Corset from system tray.");
+                }
+                TrayEvent::CheckUpdates => {
+                    let sh = Arc::clone(&self.shared);
+                    let feed = self.feed_input.trim().to_string();
+                    self.shared.log("Tray requested GitHub release check...");
+                    self.rt.spawn(async move {
+                        let feed_opt = if feed.is_empty() {
+                            None
+                        } else {
+                            Some(feed.as_str())
+                        };
+                        probe_environment(&sh, feed_opt).await;
+                        let (mode, latest) = {
+                            let st = sh.ui_state.lock().unwrap();
+                            (st.mode, st.latest_version.clone())
+                        };
+                        let hwnd = sh.tray_hwnd.load(Ordering::Relaxed);
+                        if mode == InstallMode::UpdateAvailable {
+                            if let Some(ver) = latest {
+                                sh.maybe_toast_update_available(&ver);
+                            }
+                        } else if hwnd != 0 {
+                            let msg = match latest {
+                                Some(v) => format!("You are up to date on v{v}."),
+                                None => "Local release probe complete.".into(),
+                            };
+                            crate::tray::notify_balloon_hwnd(
+                                hwnd,
+                                "Stalwart Corset Up to Date",
+                                &msg,
+                            );
+                        }
+                    });
+                }
+                TrayEvent::ToggleWindowsStartup => {
+                    let next = !is_windows_startup_enabled();
+                    match set_windows_startup_enabled(next, &self.shared.install_dir) {
+                        Ok(msg) => {
+                            self.shared.log(msg.clone());
+                            if let Some(t) = &self.tray {
+                                t.notify_balloon("Stalwart Corset Startup", &msg);
+                            }
+                        }
+                        Err(e) => {
+                            self.shared.log(format!("Startup toggle failed: {e}"));
+                        }
+                    }
+                }
+                TrayEvent::ExitApp => {
+                    self.explicit_exit = true;
+                    if let Some(t) = &self.tray {
+                        t.shutdown();
+                    }
+                    std::process::exit(0);
+                }
+            }
         }
 
         self.handle_edge_resize(ctx);
         let snap = self.shared.ui_state.lock().unwrap().clone();
+        if !snap.running && snap.mode == InstallMode::UpdateAvailable {
+            if let Some(ver) = &snap.latest_version {
+                self.shared.maybe_toast_update_available(ver);
+            }
+        }
         if !self.feed_edited && !snap.feed_url.is_empty() && self.feed_input != snap.feed_url {
             self.feed_input = snap.feed_url.clone();
         }
@@ -1002,10 +1170,11 @@ impl eframe::App for UpdaterGuiApp {
 pub fn run_native_gui(
     shared: Arc<SharedState>,
     rt: tokio::runtime::Runtime,
+    start_in_tray: bool,
     screenshot_out: Option<PathBuf>,
 ) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Stalwart Corset · Installer & Updater")
+        .with_title(MAIN_WINDOW_TITLE)
         .with_decorations(false)
         .with_inner_size([940.0, 770.0])
         .with_min_inner_size([760.0, 580.0]);
@@ -1019,7 +1188,14 @@ pub fn run_native_gui(
     match eframe::run_native(
         "Stalwart Corset Installer & Updater",
         native_opts,
-        Box::new(move |_cc| Ok(Box::new(UpdaterGuiApp::new(shared, rt, screenshot_out)))),
+        Box::new(move |_cc| {
+            Ok(Box::new(UpdaterGuiApp::new(
+                shared,
+                rt,
+                start_in_tray,
+                screenshot_out,
+            )))
+        }),
     ) {
         Ok(()) => 0,
         Err(e) => {

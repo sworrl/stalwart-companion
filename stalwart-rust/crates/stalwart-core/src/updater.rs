@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const STALWART_VERSION: &str = "2.5.7";
+pub const STALWART_VERSION: &str = "2.5.8";
 pub const DEFAULT_UPDATE_FEED_URL: &str =
     "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json";
 pub const GITHUB_LATEST_API_URL: &str =

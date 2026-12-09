@@ -425,6 +425,34 @@ impl EvolutionEngine {
         guard.clone()
     }
 
+    pub fn get_local_osint(&self) -> Value {
+        let mut guard = self.journal.lock().expect("evo lock");
+        Self::hydrate_sidecars(&self.si_dir, &mut guard);
+        guard.get("local_osint").cloned().unwrap_or(Value::Null)
+    }
+
+    pub fn set_local_osint(&self, payload: Value) {
+        if let Ok(text) = serde_json::to_string_pretty(&payload) {
+            let _ = fs::write(self.si_dir.join("local_osint.json"), text);
+        }
+        let summary = payload
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Local OSINT telemetry updated")
+            .to_string();
+        let loc = payload
+            .get("location")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Local")
+            .to_string();
+        let mut guard = self.journal.lock().expect("evo lock");
+        if let Some(obj) = guard.as_object_mut() {
+            obj.insert("local_osint".into(), payload);
+            Self::push_log(obj, "osint", "auto-osint", format!("Local OSINT synced ({loc})"), &summary);
+        }
+        self.persist_locked(&guard);
+    }
+
     fn push_log(
         obj: &mut Map<String, Value>,
         phase: &str,

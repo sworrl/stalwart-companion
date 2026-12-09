@@ -322,6 +322,161 @@ pub fn read_beaconfix_snapshot(dir: &Path) -> (Option<BeaconFixLocation>, Option
     (loc, weather_snap)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct AutoGeoFix {
+    pub location: String,
+    pub city: String,
+    pub region: String,
+    pub country: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub source: String,
+}
+
+fn format_place_label(city: &str, region: &str, country: &str) -> String {
+    let c = city.trim();
+    let r = region.trim();
+    let co = country.trim();
+    if !c.is_empty() && !r.is_empty() {
+        format!("{c}, {r}")
+    } else if !c.is_empty() && !co.is_empty() {
+        format!("{c}, {co}")
+    } else if !c.is_empty() {
+        c.to_string()
+    } else if !r.is_empty() {
+        r.to_string()
+    } else {
+        co.to_string()
+    }
+}
+
+/// Parses IP geolocation responses from either `ipwho.is` or `ip-api.com`.
+pub fn parse_auto_geo_json(raw: &str) -> Option<AutoGeoFix> {
+    let v: Value = serde_json::from_str(raw.trim()).ok()?;
+    let ipwho_ok = v.get("success").and_then(|x| x.as_bool()) == Some(true);
+    let ipapi_ok = v
+        .get("status")
+        .and_then(|x| x.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("success"));
+    if !ipwho_ok && !ipapi_ok {
+        return None;
+    }
+    let lat = v
+        .get("latitude")
+        .or_else(|| v.get("lat"))
+        .and_then(|x| x.as_f64())?;
+    let lon = v
+        .get("longitude")
+        .or_else(|| v.get("lon"))
+        .and_then(|x| x.as_f64())?;
+    if !lat.is_finite() || !lon.is_finite() || (lat == 0.0 && lon == 0.0) {
+        return None;
+    }
+    let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let region = v
+        .get("region")
+        .or_else(|| v.get("regionName"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let country = v
+        .get("country")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let location = format_place_label(&city, &region, &country);
+    if location.is_empty() {
+        return None;
+    }
+    Some(AutoGeoFix {
+        location,
+        city,
+        region,
+        country,
+        lat,
+        lon,
+        source: if ipwho_ok { "auto-geo:ipwho" } else { "auto-geo:ip-api" }.into(),
+    })
+}
+
+fn encode_query_param(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.trim().bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push_str("%20");
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Automatically detects approximate city/region/coordinates via public IP geolocation.
+pub async fn detect_auto_geo() -> Option<AutoGeoFix> {
+    let client = Client::builder()
+        .user_agent("StalwartCorset/2.5")
+        .timeout(Duration::from_secs(4))
+        .build()
+        .ok()?;
+    for url in [
+        "https://ipwho.is/",
+        "http://ip-api.com/json/?fields=status,city,regionName,country,lat,lon",
+    ] {
+        if let Ok(resp) = client.get(url).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Some(fix) = parse_auto_geo_json(&body) {
+                        return Some(fix);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolves an optional user-entered city/region name via Open-Meteo Geocoding API.
+pub async fn geocode_place_name(place: &str) -> Option<AutoGeoFix> {
+    let clean = place.trim();
+    if clean.is_empty() || clean.eq_ignore_ascii_case("Local Workstation") {
+        return None;
+    }
+    let client = Client::builder()
+        .user_agent("StalwartCorset/2.5")
+        .timeout(Duration::from_secs(4))
+        .build()
+        .ok()?;
+    let url = format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=en&format=json",
+        encode_query_param(clean)
+    );
+    let resp = client.get(&url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v: Value = resp.json().await.ok()?;
+    let first = v.get("results")?.as_array()?.first()?;
+    let lat = first.get("latitude")?.as_f64()?;
+    let lon = first.get("longitude")?.as_f64()?;
+    let city = first.get("name").and_then(|x| x.as_str()).unwrap_or(clean).to_string();
+    let region = first.get("admin1").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let country = first.get("country").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let location = format_place_label(&city, &region, &country);
+    Some(AutoGeoFix {
+        location: if location.is_empty() { clean.to_string() } else { location },
+        city,
+        region,
+        country,
+        lat,
+        lon,
+        source: "open-meteo-geocode".into(),
+    })
+}
+
 pub fn offline_fallback_weather() -> WeatherSnapshot {
     let hour = Local::now().hour();
     let is_day = (7..18).contains(&hour);
@@ -388,7 +543,8 @@ impl WeatherService {
         self.get_weather_with_client(None).await
     }
 
-    /// Reads local BeaconFix weather without network calls, or falls back to Open-Meteo ONLY if a protected client is passed.
+    /// Reads local BeaconFix weather first, otherwise uses automatic IP geolocation + Open-Meteo
+    /// (falling back to offline workstation state only when offline).
     pub async fn get_weather_with_client(&self, client: Option<&Client>) -> WeatherSnapshot {
         // 1. Always prefer live BeaconFix exact fix + live weather (Open-Meteo + NOAA NWR)
         let (bf_loc, bf_weather) = self.current_beaconfix();
@@ -414,12 +570,42 @@ impl WeatherService {
             }
         }
 
-        let snap = match (client, bf_loc.as_ref()) {
+        let resolved_loc = match bf_loc {
+            Some(l) => Some(l),
+            None => detect_auto_geo().await.map(|g| BeaconFixLocation {
+                valid: true,
+                lat: g.lat,
+                lon: g.lon,
+                accuracy_m: 3500.0,
+                elevation_m: None,
+                place: g.location,
+                city: g.city,
+                region: g.region,
+                country: g.country,
+                source: g.source,
+                anchor_name: String::new(),
+                at_home: false,
+                away_text: String::new(),
+            }),
+        };
+
+        let owned_client = if client.is_none() {
+            Client::builder()
+                .user_agent("StalwartCorset/2.5")
+                .timeout(Duration::from_secs(4))
+                .build()
+                .ok()
+        } else {
+            None
+        };
+        let http_cli = client.or(owned_client.as_ref());
+
+        let snap = match (http_cli, resolved_loc.as_ref()) {
             (Some(c), Some(loc)) => match self.fetch_live_with_client(c, loc.lat, loc.lon, Some(loc)).await {
                 Some(live) => live,
-                None => Self::offline_with_beaconfix(bf_loc),
+                None => Self::offline_with_beaconfix(resolved_loc),
             },
-            _ => Self::offline_with_beaconfix(bf_loc),
+            _ => Self::offline_with_beaconfix(resolved_loc),
         };
 
         if let Ok(mut guard) = self.cache.lock() {
@@ -431,6 +617,7 @@ impl WeatherService {
     fn offline_with_beaconfix(bf_loc: Option<BeaconFixLocation>) -> WeatherSnapshot {
         let mut fb = offline_fallback_weather();
         if let Some(l) = bf_loc {
+            let is_bf = !l.source.starts_with("auto-geo");
             fb.location = if !l.place.is_empty() { l.place } else { fb.location };
             fb.city = l.city;
             fb.region = l.region;
@@ -442,7 +629,7 @@ impl WeatherService {
             fb.anchor_name = l.anchor_name;
             fb.at_home = l.at_home;
             fb.away_text = l.away_text;
-            fb.beaconfix_active = true;
+            fb.beaconfix_active = is_bf;
             fb.fix_source = l.source;
         }
         fb
@@ -493,7 +680,7 @@ impl WeatherService {
             anchor_name: bf_loc.map(|l| l.anchor_name.clone()).unwrap_or_default(),
             at_home: bf_loc.map(|l| l.at_home).unwrap_or(false),
             away_text: bf_loc.map(|l| l.away_text.clone()).unwrap_or_default(),
-            beaconfix_active: bf_loc.is_some(),
+            beaconfix_active: bf_loc.is_some_and(|l| !l.source.starts_with("auto-geo")),
             fix_source: bf_loc.map(|l| l.source.clone()).unwrap_or_default(),
             pressure: String::new(),
             aqi: None,
@@ -557,5 +744,23 @@ mod tests {
         assert_eq!(w.radio_station, "WX00");
         assert!(w.beaconfix_active);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_auto_geo_json_supports_ipwho_and_ipapi() {
+        let ipwho = r#"{"success":true,"city":"Pittsburgh","region":"Pennsylvania","country":"United States","latitude":40.4406,"longitude":-79.9959}"#;
+        let g1 = parse_auto_geo_json(ipwho).expect("ipwho parsed");
+        assert_eq!(g1.location, "Pittsburgh, Pennsylvania");
+        assert_eq!(g1.city, "Pittsburgh");
+        assert_eq!(g1.region, "Pennsylvania");
+        assert!((g1.lat - 40.4406).abs() < 1e-4);
+
+        let ipapi = r#"{"status":"success","city":"Austin","regionName":"Texas","country":"United States","lat":30.2672,"lon":-97.7431}"#;
+        let g2 = parse_auto_geo_json(ipapi).expect("ipapi parsed");
+        assert_eq!(g2.location, "Austin, Texas");
+        assert_eq!(g2.source, "auto-geo:ip-api");
+
+        let failed = r#"{"success":false}"#;
+        assert!(parse_auto_geo_json(failed).is_none());
     }
 }

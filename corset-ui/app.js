@@ -9362,9 +9362,16 @@ async function bootstrapFromBackend() {
     if (data.workstation_pulse && data.workstation_pulse.updated_at) {
       state.workstationPulse = data.workstation_pulse;
     }
-    if (data.operator_profile && (data.operator_profile.display_name || data.operator_profile.preferred_name)) {
+    if (data.local_osint && typeof data.local_osint === 'object') {
+      state.localOsint = data.local_osint;
+    }
+    if (data.operator_profile && (data.operator_profile.display_name || data.operator_profile.preferred_name || data.operator_profile.location)) {
       state.operatorProfile = { ...state.operatorProfile, ...data.operator_profile };
       try { localStorage.setItem('corset.operatorProfile', JSON.stringify(state.operatorProfile)); } catch {}
+    }
+    if (data.onboarding) {
+      state.onboarding = data.onboarding;
+      updateOnboardingChip(data.onboarding);
     }
     if (data.updater) {
       state.updater = data.updater;
@@ -9615,6 +9622,13 @@ async function bootstrapFromBackend() {
     if (typeof LiquidBrain !== 'undefined') LiquidBrain.onTelemetry(state.telemetry, state.selfImprove);
     renderSidebar();
     renderStage();
+
+    const onboardingParam = new URLSearchParams(window.location.search).get('onboarding') === '1';
+    const ob = state.onboarding;
+    if (!state._onboardingAutoOpened && ob && !ob.onboarding_completed && !ob.onboarding_dismissed && (ob.should_auto_open || onboardingParam)) {
+      state._onboardingAutoOpened = true;
+      setTimeout(() => openSetupModal(true), 350);
+    }
 
     // Discoveries are surfaced as a quiet badge/toast, never an interrupting
     // modal while the operator is typing or a turn is streaming.
@@ -13203,6 +13217,9 @@ document.addEventListener('click', (e) => {
       case 'open-updater-modal': openUpdaterModal(); break;
       case 'close-setup-modal': closeSetupModal(); break;
       case 'run-prereq-setup': triggerPrereqSetupRun(); break;
+      case 'save-onboarding': saveOnboardingFromModal(); break;
+      case 'dismiss-onboarding': dismissOnboardingModal(); break;
+      case 'refresh-local-osint': refreshLocalOsintFromUi(); break;
       case 'toggle-orchestrator-mode': {
         state.orchestratorMode = !state.orchestratorMode;
         toast(state.orchestratorMode ? 'Antigravity Two-Phase Orchestrator armed' : 'Switched to Direct tool mode', 'ok');
@@ -13687,7 +13704,7 @@ function openOsintDrilldownModal() {
     <div style="display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:var(--radius-sm);background:var(--bg);border:1px solid var(--line)">
         <div>
-          <strong style="font-size:11px;color:var(--text)">${esc(osint.city || 'Charleston')}, ${esc(osint.region || 'WV')} ${esc(osint.zip || '')}</strong>
+          <strong style="font-size:11px;color:var(--text)">${esc(osint.city || 'Local')}${osint.region ? `, ${esc(osint.region)}` : ''}</strong>
           <div style="font-family:var(--font-mono);font-size:9px;color:var(--muted)">Coords: ${Number(osint.latitude || 38.35).toFixed(4)}, ${Number(osint.longitude || -81.63).toFixed(4)} · ISP: ${esc(osint.isp || 'Local')}</div>
         </div>
         <span class="osint-threat-badge ${esc(threatLevel.toLowerCase())}">${esc(threatLevel)}</span>
@@ -14952,6 +14969,27 @@ function connectLiveEventBus() {
         return;
       }
 
+      if (ev.type === 'osint_updated' && ev.osint) {
+        state.localOsint = ev.osint;
+        if (!state.selfImprove) state.selfImprove = {};
+        state.selfImprove.local_osint = ev.osint;
+        if (ev.osint.city && ev.osint.city !== 'Local' && (!state.operatorProfile?.location || state.operatorProfile.location === 'Local Workstation')) {
+          state.operatorProfile = { ...state.operatorProfile, location: ev.osint.city };
+        }
+        renderOnboardingChecklist(state.onboarding, state.localOsint);
+        updateSidebarBadgesInPlace();
+        if (state.view === 'overview') updateLiveStageInPlace();
+        return;
+      }
+
+      if (ev.type === 'onboarding_updated' && ev.onboarding) {
+        state.onboarding = ev.onboarding;
+        if (ev.operator_profile) state.operatorProfile = { ...state.operatorProfile, ...ev.operator_profile };
+        updateOnboardingChip(ev.onboarding);
+        renderOnboardingChecklist(state.onboarding, state.localOsint);
+        return;
+      }
+
       if (ev.type === 'osint_tier_updated' || ev.type === 'osint_update') {
         if (!state.selfImprove) state.selfImprove = {};
         if ((ev.tier === 'national' || ev.scope === 'national') && (ev.state || ev.national)) {
@@ -15333,7 +15371,7 @@ function renderAppUpdateChip() {
   const chip = $('#appUpdateChip');
   if (!chip) return;
   const u = state.updater;
-  const cur = u?.current_version || '2.5.7';
+  const cur = u?.current_version || '2.5.8';
   const nextVer = u?.update_available ? u?.latest_release?.version : '';
   chip.classList.toggle('has-update', !!nextVer);
   chip.textContent = nextVer ? `Update v${nextVer}` : `v${cur}`;
@@ -15361,7 +15399,7 @@ async function openUpdaterModal() {
   const relAsset = rel?.assets?.find((a) => String(a.name || '').endsWith('.zip')) || rel?.assets?.[0] || null;
   const statusBanner = hasUpd
     ? `<div class="osint-cell" style="border-color:rgba(76,230,176,0.45);background:rgba(76,230,176,0.08)"><div class="osint-cell-label">UPDATE AVAILABLE</div><div class="osint-cell-val"><strong>v${esc(rel.version)}</strong> (${esc(rel.channel || 'stable')}) · ${esc(rel.published_at || '')}<br>${relAsset ? `Asset: <code>${esc(relAsset.name)}</code>${relAsset.sha256 ? ` · SHA-256: <code>${esc(relAsset.sha256.slice(0, 16))}…</code>` : ''}` : ''}</div>${rel.notes ? `<div style="margin-top:6px;font-size:11.5px;white-space:pre-wrap;opacity:0.9;max-height:110px;overflow:auto">${esc(rel.notes)}</div>` : ''}</div>`
-    : `<div class="osint-cell"><div class="osint-cell-label">CURRENT STATUS</div><div class="osint-cell-val"><strong>v${esc(u.current_version || '2.5.7')}</strong> · ${esc(u.status_message || 'Up to date')}${u.last_error ? `<br><span style="color:var(--red)">${esc(u.last_error)}</span>` : ''}</div></div>`;
+    : `<div class="osint-cell"><div class="osint-cell-label">CURRENT STATUS</div><div class="osint-cell-val"><strong>v${esc(u.current_version || '2.5.8')}</strong> · ${esc(u.status_message || 'Up to date')}${u.last_error ? `<br><span style="color:var(--red)">${esc(u.last_error)}</span>` : ''}</div></div>`;
 
   const body = `
     <div style="display:flex;flex-direction:column;gap:10px">
@@ -15394,7 +15432,7 @@ async function openUpdaterModal() {
 
   openSheet('Stalwart Corset Self-Updater', body, {
     icon: 'download',
-    subtitle: `Installed v${u.current_version || '2.5.7'} · GitHub Releases SHA-256 Verifier & Rollback Swapper`,
+    subtitle: `Installed v${u.current_version || '2.5.8'} · GitHub Releases SHA-256 Verifier & Rollback Swapper`,
     width: 620,
   });
 
@@ -18037,9 +18075,6 @@ function init() {
     const tab = state.browserTabs[state.activeBrowser];
     if (state.view === 'browser' && tab && getPage(tab.key).external) scheduleAutoAudit(tab.key);
   }, 900);
-  if (params.get('onboarding') === '1') {
-    setTimeout(() => openSetupModal(true), 600);
-  }
   setTimeout(() => $('#composerInput')?.focus(), 80);
 }
 
@@ -19567,14 +19602,200 @@ async function openMuxModal() {
 let _setupPollTimer = null;
 async function refreshSetupStatus() {
   try {
-    const r = await fetch('/api/corset/setup/status');
-    if (!r.ok) return null;
-    const st = await r.json();
-    state.setupStatus = st;
+    const [setupRes, onbRes] = await Promise.all([
+      fetch('/api/corset/setup/status').catch(() => null),
+      fetch('/api/corset/onboarding').catch(() => null),
+    ]);
+    let st = null;
+    if (setupRes && setupRes.ok) {
+      st = await setupRes.json();
+      state.setupStatus = st;
+    }
+    if (onbRes && onbRes.ok) {
+      const obData = await onbRes.json();
+      if (obData.onboarding) {
+        state.onboarding = obData.onboarding;
+        updateOnboardingChip(obData.onboarding);
+      }
+      if (obData.local_osint) state.localOsint = obData.local_osint;
+      if (obData.operator_profile) state.operatorProfile = { ...state.operatorProfile, ...obData.operator_profile };
+    }
     updateFooterStatusChips();
-    renderSetupModalBody(st);
+    renderSetupModalBody(st || state.setupStatus);
+    renderOnboardingChecklist(state.onboarding, state.localOsint);
     return st;
   } catch { return null; }
+}
+
+function updateOnboardingChip(ob) {
+  const chip = $('#onboardingChecklistChip');
+  if (!chip || !ob) return;
+  const total = Number(ob.total_count || 7);
+  const done = Number(ob.completed_count || 0);
+  if (ob.onboarding_completed && done >= total) {
+    chip.classList.add('is-hidden');
+  } else {
+    chip.classList.remove('is-hidden');
+    chip.textContent = `Checklist ${done}/${total}`;
+  }
+}
+
+function prefillOnboardingInputs(ob, osint) {
+  const p = state.operatorProfile || {};
+  const setIfUnfocused = (sel, val) => {
+    const el = $(sel);
+    if (!el || document.activeElement === el) return;
+    if (!el.value && val) el.value = val;
+  };
+  setIfUnfocused('#obDisplayName', p.display_name || '');
+  setIfUnfocused('#obPreferredName', p.preferred_name || '');
+  setIfUnfocused('#obRole', p.role_or_title || '');
+  setIfUnfocused('#obOrg', p.organization || '');
+  setIfUnfocused('#obLocation', p.location || osint?.city || ob?.auto_location || '');
+  const comm = $('#obComm');
+  if (comm && p.communication && document.activeElement !== comm) {
+    const hasOpt = Array.from(comm.options).some((o) => o.value === p.communication);
+    if (hasOpt) comm.value = p.communication;
+  }
+  setIfUnfocused('#obBio', p.bio_and_notes || '');
+}
+
+function renderOnboardingChecklist(ob, osint) {
+  const modal = $('#prereqSetupModal');
+  if (!modal) return;
+  const locEl = $('#prereqLocationDetail');
+  if (locEl) {
+    const city = osint?.city || ob?.auto_location || state.operatorProfile?.location || '';
+    const src = osint?.source || ob?.location_source || 'probing';
+    const alerts = Number(osint?.alert_count || (Array.isArray(osint?.alerts) ? osint.alerts.length : 0));
+    const heads = Number(osint?.headline_count || (Array.isArray(osint?.local_headlines) ? osint.local_headlines.length : 0));
+    if (city && city !== 'Local') {
+      locEl.textContent = `${city} (${src}) · ${alerts} NWS alert${alerts === 1 ? '' : 's'} · ${heads} local headline${heads === 1 ? '' : 's'}`;
+    } else {
+      locEl.textContent = 'Automatic geolocation & local OSINT ready when connected';
+    }
+  }
+  if (!ob) return;
+  const kicker = $('#prereqKicker');
+  const title = $('#prereqTitle');
+  if (kicker) kicker.textContent = ob.is_initial_run ? 'INITIAL RUN · CUSTOMIZATION & READINESS' : 'SUBSYSTEM READINESS & CUSTOMIZATION';
+  if (title) title.innerHTML = ob.is_initial_run ? 'Welcome to <span>Corset</span>' : 'Corset <span>Setup</span>';
+
+  const lbl = $('#onboardingProgressLabel');
+  const fill = $('#onboardingProgressFill');
+  if (lbl) lbl.textContent = `${ob.completed_count || 0} of ${ob.total_count || 7} ready`;
+  if (fill) fill.style.width = `${ob.pct || 0}%`;
+
+  const list = $('#onboardingChecklistList');
+  if (list && Array.isArray(ob.items)) {
+    list.innerHTML = ob.items.map((item) => {
+      const btn = !item.done && item.action
+        ? `<button type="button" class="btn sm" data-onboard-action="${esc(item.action)}">Configure</button>`
+        : '';
+      return `<div class="onboarding-item ${item.done ? 'is-done' : ''}">
+        <span class="onboarding-dot"></span>
+        <div class="onboarding-item-body">
+          <div class="onboarding-item-title">${esc(item.label)}${item.required ? ' *' : ''}</div>
+          <div class="onboarding-item-detail">${esc(item.detail || '')}</div>
+        </div>
+        ${btn || `<span class="boot-step-tag">${item.done ? 'READY' : 'OPTIONAL'}</span>`}
+      </div>`;
+    }).join('');
+    list.querySelectorAll('[data-onboard-action]').forEach((btn) => {
+      btn.addEventListener('click', () => handleOnboardingItemAction(btn.dataset.onboardAction));
+    });
+  }
+  prefillOnboardingInputs(ob, osint);
+}
+
+function handleOnboardingItemAction(action) {
+  switch (action) {
+    case 'focus-identity': $('#obDisplayName')?.focus(); break;
+    case 'focus-role': $('#obRole')?.focus(); break;
+    case 'focus-comm': $('#obComm')?.focus(); break;
+    case 'pick-workspace': closeSetupModal(); openAssignProjectFolderModal(); break;
+    case 'refresh-local-osint': refreshLocalOsintFromUi(); break;
+    case 'run-prereq-setup': triggerPrereqSetupRun(); break;
+    case 'open-privacy': closeSetupModal(); openPrivacyModal('transports'); break;
+    default: break;
+  }
+}
+
+async function refreshLocalOsintFromUi() {
+  const loc = $('#obLocation')?.value?.trim() || '';
+  toast(loc ? `Refreshing local OSINT for ${loc}...` : 'Detecting location & refreshing local OSINT...');
+  try {
+    const r = await fetch('/api/corset/osint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(loc ? { location: loc } : {}),
+    });
+    if (r.ok) {
+      const osint = await r.json();
+      state.localOsint = osint;
+      if (osint.city && osint.city !== 'Local' && $('#obLocation') && !$('#obLocation').value) {
+        $('#obLocation').value = osint.city;
+      }
+      await refreshSetupStatus();
+      toast(`Local OSINT updated (${osint.city || 'Local'})`, 'ok');
+    }
+  } catch {}
+}
+
+async function saveOnboardingFromModal() {
+  const payload = {
+    display_name: $('#obDisplayName')?.value?.trim() || '',
+    preferred_name: $('#obPreferredName')?.value?.trim() || '',
+    role: $('#obRole')?.value?.trim() || '',
+    organization: $('#obOrg')?.value?.trim() || '',
+    location: $('#obLocation')?.value?.trim() || '',
+    communication: $('#obComm')?.value?.trim() || 'Direct, technical, concise',
+    bio: $('#obBio')?.value?.trim() || '',
+    onboarding_completed: true,
+    onboarding_dismissed: false,
+  };
+  try {
+    const r = await fetch('/api/corset/onboarding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (r.ok) {
+      const d = await r.json();
+      if (d.operator_profile) {
+        state.operatorProfile = { ...state.operatorProfile, ...d.operator_profile };
+        try { localStorage.setItem('corset.operatorProfile', JSON.stringify(state.operatorProfile)); } catch {}
+      }
+      if (d.local_osint) state.localOsint = d.local_osint;
+      if (d.onboarding) {
+        state.onboarding = d.onboarding;
+        updateOnboardingChip(d.onboarding);
+        renderOnboardingChecklist(d.onboarding, state.localOsint);
+      }
+      renderSidebar();
+      renderStage();
+      toast('Saved customization details and synced local OSINT.', 'ok');
+      closeSetupModal();
+    }
+  } catch {}
+}
+
+async function dismissOnboardingModal() {
+  try {
+    const r = await fetch('/api/corset/onboarding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onboarding_dismissed: true }),
+    });
+    if (r.ok) {
+      const d = await r.json();
+      if (d.onboarding) {
+        state.onboarding = d.onboarding;
+        updateOnboardingChip(d.onboarding);
+      }
+    }
+  } catch {}
+  closeSetupModal();
 }
 
 function renderSetupModalBody(st) {
@@ -19597,8 +19818,10 @@ function renderSetupModalBody(st) {
   const list = $('#prereqComponentsList');
   if (list && Array.isArray(st.components)) {
     list.innerHTML = st.components.map((c) => {
-      const cls = c.ready ? 'is-done' : c.status === 'downloading' ? 'is-active' : '';
-      return `<div class="boot-step ${cls}"><span class="boot-step-dot"></span><span class="boot-step-name">${esc(c.label)} · <small style="color:var(--muted)">${esc(c.detail || '')}</small></span><span class="boot-step-tag">${c.ready ? 'READY' : `${Math.round(c.pct || 0)}%`}</span></div>`;
+      const isReady = c.status === 'ready' || !!c.ready;
+      const cpct = Number(c.progress_pct ?? c.pct ?? 0);
+      const cls = isReady ? 'is-done' : c.status === 'downloading' ? 'is-active' : '';
+      return `<div class="boot-step ${cls}"><span class="boot-step-dot"></span><span class="boot-step-name">${esc(c.label)} · <small style="color:var(--muted)">${esc(c.detail || '')}</small></span><span class="boot-step-tag">${isReady ? 'READY' : `${Math.round(cpct)}%`}</span></div>`;
     }).join('');
   }
   const chatBtn = $('#prereqChatNowBtn');

@@ -209,6 +209,18 @@ async fn async_main() {
         }
     });
 
+    // Background Auto-Location & Local OSINT starter: detects location immediately on boot and refreshes every 30 min.
+    let osint_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        loop {
+            if !osint_state.gamemode.is_active() {
+                let _ = stalwart_server::routes::refresh_local_osint(&osint_state, None).await;
+            }
+            tokio::time::sleep(Duration::from_secs(1800)).await;
+        }
+    });
+
     // Background Release Updater check: silent startup check after 5s, then every 6 hours
     let upd_state = Arc::clone(&state);
     tokio::spawn(async move {

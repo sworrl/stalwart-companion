@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod gui;
+mod tray;
 
 use chrono::Local;
 use clap::Parser;
@@ -19,7 +20,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -89,6 +90,14 @@ struct Cli {
     /// Render the native updater window, save a PNG screenshot to this path, and exit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+
+    /// Start minimized to the Windows system tray, watching GitHub Releases for updates.
+    #[arg(long, default_value_t = false)]
+    tray: bool,
+
+    /// Verify Windows system tray icon registration (Shell_NotifyIconW) and exit.
+    #[arg(long, default_value_t = false)]
+    verify_tray: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +221,8 @@ pub(crate) struct SharedState {
     pub manifest: Mutex<Option<ReleaseManifestInfo>>,
     pub repaint_ctx: Mutex<Option<egui::Context>>,
     pub probe_done: AtomicBool,
+    pub tray_hwnd: AtomicUsize,
+    pub last_toasted_version: Mutex<Option<String>>,
 }
 
 impl SharedState {
@@ -249,7 +260,27 @@ impl SharedState {
             manifest: Mutex::new(None),
             repaint_ctx: Mutex::new(None),
             probe_done: AtomicBool::new(false),
+            tray_hwnd: AtomicUsize::new(0),
+            last_toasted_version: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn maybe_toast_update_available(&self, latest_ver: &str) {
+        let hwnd = self.tray_hwnd.load(AtomicOrdering::Relaxed);
+        if hwnd == 0 || latest_ver.trim().is_empty() {
+            return;
+        }
+        let mut guard = self.last_toasted_version.lock().unwrap();
+        if guard.as_deref() == Some(latest_ver) {
+            return;
+        }
+        *guard = Some(latest_ver.to_string());
+        drop(guard);
+        tray::notify_balloon_hwnd(
+            hwnd,
+            "Stalwart Corset Update Ready",
+            &format!("v{latest_ver} is available on GitHub Releases. Click here or the tray icon to open Updater and install."),
+        );
     }
 
     pub(crate) fn request_repaint(&self) {
@@ -332,6 +363,13 @@ fn main() {
         std::process::exit(code);
     }
 
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let old_self = cur_exe.with_extension("exe.old");
+        if old_self.is_file() {
+            let _ = fs::remove_file(&old_self);
+        }
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter("info")
         .init();
@@ -343,6 +381,22 @@ fn main() {
         .expect("tokio runtime");
 
     let install_dir = cli.install_dir.clone().unwrap_or_else(default_install_dir);
+    if cli.verify_tray {
+        match tray::verify_tray_registration(&install_dir) {
+            Ok(info) => {
+                println!(
+                    "TRAY VERIFY PASS: hwnd=0x{:x} hicon=0x{:x} nim_add_ok={} shell_tray_found={}",
+                    info.hwnd, info.hicon, info.nim_add_ok, info.shell_tray_found
+                );
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("TRAY VERIFY FAIL: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let feed_url = cli
         .feed_url
         .clone()
@@ -361,13 +415,64 @@ fn main() {
         std::process::exit(code);
     }
 
-    // Native custom-decorated Rust GUI mode: kick off probe in background so window appears immediately.
+    let _single_instance = if cli.screenshot.is_none() {
+        match tray::acquire_single_instance(!cli.tray) {
+            tray::SingleInstanceResult::Primary(guard) => Some(guard),
+            tray::SingleInstanceResult::AlreadyRunning => std::process::exit(0),
+        }
+    } else {
+        None
+    };
+
+    // Native custom-decorated Rust GUI mode: kick off initial probe + periodic release watcher.
     let probe_shared = Arc::clone(&shared);
-    let probe_feed = feed_url;
+    let probe_feed = feed_url.clone();
     rt.spawn(async move {
         probe_environment(&probe_shared, Some(&probe_feed)).await;
+        let (mode, latest) = {
+            let st = probe_shared.ui_state.lock().unwrap();
+            (st.mode, st.latest_version.clone())
+        };
+        if mode == InstallMode::UpdateAvailable {
+            if let Some(ver) = latest {
+                probe_shared.maybe_toast_update_available(&ver);
+            }
+        }
     });
-    let code = gui::run_native_gui(shared, rt, cli.screenshot);
+
+    if cli.screenshot.is_none() {
+        let watch_shared = Arc::clone(&shared);
+        let watch_feed = feed_url;
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(4 * 3600)).await;
+                let busy = watch_shared.ui_state.lock().unwrap().running;
+                if busy {
+                    continue;
+                }
+                let feed = {
+                    let s = watch_shared.ui_state.lock().unwrap().feed_url.clone();
+                    if s.trim().is_empty() {
+                        watch_feed.clone()
+                    } else {
+                        s
+                    }
+                };
+                probe_environment(&watch_shared, Some(&feed)).await;
+                let (mode, latest) = {
+                    let st = watch_shared.ui_state.lock().unwrap();
+                    (st.mode, st.latest_version.clone())
+                };
+                if mode == InstallMode::UpdateAvailable {
+                    if let Some(ver) = latest {
+                        watch_shared.maybe_toast_update_available(&ver);
+                    }
+                }
+            }
+        });
+    }
+
+    let code = gui::run_native_gui(shared, rt, cli.tray, cli.screenshot);
     std::process::exit(code);
 }
 
@@ -965,16 +1070,28 @@ pub(crate) async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOpti
             }
         }
 
-        // Persist self as Stalwart-Corset-Updater.exe in install_dir (skip if already running from that exact path)
-        if let Ok(cur_exe) = std::env::current_exe() {
-            let dst_self = shared.install_dir.join("Stalwart-Corset-Updater.exe");
-            if cur_exe != dst_self {
-                let src_upd = stage_dir.join("Stalwart-Corset-Updater.exe");
-                if src_upd.is_file() {
-                    let _ = fs::copy(&src_upd, &dst_self);
-                } else {
-                    let _ = fs::copy(&cur_exe, &dst_self);
+        // Persist self as Stalwart-Corset-Updater.exe in install_dir (rename-away if locked by running tray)
+        let src_upd = stage_dir.join("Stalwart-Corset-Updater.exe");
+        let dst_self = shared.install_dir.join("Stalwart-Corset-Updater.exe");
+        if src_upd.is_file() {
+            let old_backup = shared.install_dir.join("Stalwart-Corset-Updater.exe.old");
+            let _ = fs::remove_file(&old_backup);
+            let renamed = if dst_self.is_file() {
+                fs::rename(&dst_self, &old_backup).is_ok()
+            } else {
+                false
+            };
+            if let Err(e) = fs::copy(&src_upd, &dst_self) {
+                if renamed {
+                    let _ = fs::rename(&old_backup, &dst_self);
                 }
+                shared.log(format!("Note: could not swap Stalwart-Corset-Updater.exe ({e})"));
+            } else if renamed {
+                shared.log("Updated Stalwart-Corset-Updater.exe in place (old binary queued for cleanup).");
+            }
+        } else if let Ok(cur_exe) = std::env::current_exe() {
+            if cur_exe != dst_self && !dst_self.is_file() {
+                let _ = fs::copy(&cur_exe, &dst_self);
             }
         }
 
@@ -1139,6 +1256,14 @@ pub(crate) async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOpti
             "Health check passed on http://127.0.0.1:{}/api/status ({reported_ver}).",
             shared.port
         ));
+        let tray_hwnd = shared.tray_hwnd.load(AtomicOrdering::Relaxed);
+        if tray_hwnd != 0 {
+            tray::notify_balloon_hwnd(
+                tray_hwnd,
+                "Stalwart Corset Ready",
+                &format!("Installed & verified ({reported_ver}). Launcher remains active in your system tray."),
+            );
+        }
         if opts.launch_after {
             launch_installed_corset(&shared.install_dir, shared.port);
         }
@@ -1271,12 +1396,15 @@ foreach ($d in @($desktop, $startMenu)) {{
   if ($ico) {{ $lnk.IconLocation = "$ico,0" }}
   $lnk.Save();
 }}
-if ((Test-Path $startMenu) -and (Test-Path $updExe)) {{
-  $ulnk = $wsh.CreateShortcut((Join-Path $startMenu 'Stalwart Corset Updater.lnk'));
-  $ulnk.TargetPath = $updExe;
-  $ulnk.WorkingDirectory = $dir;
-  if ($ico) {{ $ulnk.IconLocation = "$ico,0" }}
-  $ulnk.Save();
+if (Test-Path $updExe) {{
+  if (Test-Path $startMenu) {{
+    $ulnk = $wsh.CreateShortcut((Join-Path $startMenu 'Stalwart Corset Updater.lnk'));
+    $ulnk.TargetPath = $updExe;
+    $ulnk.WorkingDirectory = $dir;
+    if ($ico) {{ $ulnk.IconLocation = "$ico,0" }}
+    $ulnk.Save();
+  }}
+  New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'StalwartCorsetUpdater' -Value "`"$updExe`" --tray" -PropertyType String -Force | Out-Null;
 }}
 $startupLnk = Join-Path $startupDir 'Stalwart Corset Background.lnk';
 try {{
@@ -1514,6 +1642,7 @@ foreach ($lnk in @(
   if (Test-Path $lnk) {{ Remove-Item $lnk -Force }}
 }}
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'FalconTechnixStalwartService' -ErrorAction SilentlyContinue;
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'StalwartCorsetUpdater' -ErrorAction SilentlyContinue;
 Write-Output 'CLEAN_STOP_OK';"#
         );
         let (ok, out) = run_hidden_command(
@@ -1671,16 +1800,22 @@ mod tests {
             "stalwart-updater",
             "--install",
             "--no-launch",
+            "--tray",
             "--feed-url",
             "https://example.test/releases.json",
         ])
         .unwrap();
         assert!(cli.install);
         assert!(cli.no_launch);
+        assert!(cli.tray);
+        assert!(!cli.verify_tray);
         assert_eq!(
             cli.feed_url.as_deref(),
             Some("https://example.test/releases.json")
         );
+
+        let v = Cli::try_parse_from(["stalwart-updater", "--verify-tray"]).unwrap();
+        assert!(v.verify_tray);
     }
 
     #[test]

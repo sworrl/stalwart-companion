@@ -27,14 +27,15 @@ use serde_json::{json, Value};
 use stalwart_core::{
     anon_ct_subdomains, anon_dns_lookup, anon_onion_probe, anon_rdap_lookup,
     build_media_workspace_patch, build_workspace_tree, classify_research_intent,
-    classify_viewer_and_mime, delete_managed_skill, discover_skills, discover_workspaces,
-    expand_user, import_external_skills, inspect_stream_chunk, is_clandestine_intent,
-    list_git_branches, organize_media_dir, preferred_powershell_exe, preload_workspace_files,
-    read_rich_file_sync, read_skill_markdown, resolve_safe_path, resolve_viewable_path,
-    run_hidden_command, run_setup, save_managed_skill, scan_workspace_problems, usenet_provider_presets,
-    write_workspace_file_sync, BrowserActionReq, ChatMessage, ChatOptions, CorsetAutomation,
-    CorsetJob, CorsetOperatorProfile, CorsetSkill, CorsetWorkspace, MuxActionReq, MuxOpenReq,
-    ResearchIntent, UsenetConfigUpdate, gather_setup_status, launch_standalone_updater,
+    classify_viewer_and_mime, compute_onboarding_status, delete_managed_skill, detect_auto_geo,
+    discover_skills, discover_workspaces, expand_user, geocode_place_name, import_external_skills,
+    inspect_stream_chunk, is_clandestine_intent, list_git_branches, organize_media_dir,
+    preferred_powershell_exe, preload_workspace_files, read_rich_file_sync, read_skill_markdown,
+    resolve_safe_path, resolve_viewable_path, run_hidden_command, run_setup, save_managed_skill,
+    scan_workspace_problems, usenet_provider_presets, write_workspace_file_sync, BrowserActionReq,
+    ChatMessage, ChatOptions, CorsetAutomation, CorsetJob, CorsetOperatorProfile, CorsetSkill,
+    CorsetWorkspace, MuxActionReq, MuxOpenReq, OnboardingStatus, ResearchIntent,
+    UsenetConfigUpdate, WeatherSnapshot, gather_setup_status, launch_standalone_updater,
     DEFAULT_NUM_CTX, STALWART_VERSION,
 };
 use stalwart_gguf::{sanitize_gguf, scan_ollama_store};
@@ -106,7 +107,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/corset/gguf-audit",
             get(handle_gguf_audit_get).post(handle_gguf_audit_post),
         )
-        .route("/api/corset/osint", get(handle_osint).post(handle_osint))
+        .route(
+            "/api/corset/osint",
+            get(handle_osint_get).post(handle_osint_post),
+        )
+        .route(
+            "/api/corset/onboarding",
+            get(handle_onboarding_get).post(handle_onboarding_post),
+        )
         .route("/api/corset/tactical", get(handle_tactical).post(handle_tactical))
         .route("/api/corset/national-metrics", get(handle_national_metrics))
         .route("/api/corset/window", post(handle_window))
@@ -400,6 +408,8 @@ async fn handle_bootstrap(State(state): State<Arc<AppState>>) -> Json<Value> {
     };
 
     let gaming_mode = state.gamemode.is_active();
+    let local_osint = state.evolution.get_local_osint();
+    let onboarding = build_onboarding_status(&state).await;
     Json(json!({
         "ok": true,
         "connected": true,
@@ -435,6 +445,8 @@ async fn handle_bootstrap(State(state): State<Arc<AppState>>) -> Json<Value> {
         "self_tasks": state.selftasks.list_tasks(),
         "agent_tools": state.selftasks.list_tools(),
         "updater": state.updater.status_snapshot(),
+        "local_osint": local_osint,
+        "onboarding": onboarding,
     }))
 }
 
@@ -2403,6 +2415,10 @@ struct StateUpdateReq {
     disabled_skills: Option<HashMap<String, bool>>,
     #[serde(default)]
     operator_profile: Option<CorsetOperatorProfile>,
+    #[serde(default)]
+    onboarding_completed: Option<bool>,
+    #[serde(default)]
+    onboarding_dismissed: Option<bool>,
 }
 
 async fn handle_state_post(
@@ -2432,6 +2448,12 @@ async fn handle_state_post(
     }
     if let Some(profile) = req.operator_profile {
         rt.persisted.operator_profile = Some(profile);
+    }
+    if let Some(done) = req.onboarding_completed {
+        rt.persisted.onboarding_completed = done;
+    }
+    if let Some(dis) = req.onboarding_dismissed {
+        rt.persisted.onboarding_dismissed = dis;
     }
     state
         .store
@@ -2725,15 +2747,529 @@ async fn handle_gguf_audit_post(
     }
 }
 
-async fn handle_osint() -> Json<Value> {
+fn unescape_xml_entities(raw: &str) -> String {
+    let mut out = raw
+        .replace("<![CDATA[", "")
+        .replace("]]>", "")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'");
+    out = out.trim().to_string();
+    out
+}
+
+fn extract_xml_tag(block: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let Some(start_idx) = block.find(&open) else {
+        return String::new();
+    };
+    let after_open = &block[start_idx + open.len()..];
+    let Some(gt_off) = after_open.find('>') else {
+        return String::new();
+    };
+    let inner_start = &after_open[gt_off + 1..];
+    let close = format!("</{tag}>");
+    let Some(end_off) = inner_start.find(&close) else {
+        return String::new();
+    };
+    unescape_xml_entities(&inner_start[..end_off])
+}
+
+pub(crate) fn parse_google_news_rss(xml: &str, max_items: usize) -> Vec<Value> {
+    let mut items = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<item>") {
+        let after = &rest[start + "<item>".len()..];
+        let Some(end) = after.find("</item>") else {
+            break;
+        };
+        let block = &after[..end];
+        let title = extract_xml_tag(block, "title");
+        let link = extract_xml_tag(block, "link");
+        let pub_date = extract_xml_tag(block, "pubDate");
+        let source = extract_xml_tag(block, "source");
+        if !title.is_empty() {
+            items.push(json!({
+                "title": title,
+                "link": link,
+                "pub_date": pub_date,
+                "source": source,
+            }));
+            if items.len() >= max_items {
+                break;
+            }
+        }
+        rest = &after[end + "</item>".len()..];
+    }
+    items
+}
+
+fn encode_url_query(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.trim().bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push_str("%20");
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub async fn refresh_local_osint(state: &Arc<AppState>, location_override: Option<&str>) -> Value {
+    let profile_loc = {
+        let rt = state.runtime.lock().unwrap();
+        rt.persisted
+            .operator_profile
+            .as_ref()
+            .map(|p| p.location.trim().to_string())
+            .unwrap_or_default()
+    };
+
+    let override_clean = location_override.map(str::trim).filter(|s| !s.is_empty());
+    let mut city = String::new();
+    let mut region = String::new();
+    let mut country = String::new();
+    let mut lat = 0.0_f64;
+    let mut lon = 0.0_f64;
+    let mut source = String::new();
+
+    if let Some(ov) = override_clean {
+        if let Some(geo) = geocode_place_name(ov).await {
+            city = geo.location;
+            region = geo.region;
+            country = geo.country;
+            lat = geo.lat;
+            lon = geo.lon;
+            source = geo.source;
+        } else {
+            city = ov.to_string();
+            source = "manual-override".into();
+        }
+    } else if !profile_loc.is_empty()
+        && !profile_loc.eq_ignore_ascii_case("Local")
+        && !profile_loc.eq_ignore_ascii_case("Unknown")
+        && !profile_loc.eq_ignore_ascii_case("Local Workstation")
+    {
+        if let Some(geo) = geocode_place_name(&profile_loc).await {
+            city = geo.location;
+            region = geo.region;
+            country = geo.country;
+            lat = geo.lat;
+            lon = geo.lon;
+            source = "operator-profile".into();
+        } else {
+            city = profile_loc.clone();
+            source = "operator-profile".into();
+        }
+    } else {
+        let wx = state.weather.get_weather().await;
+        if wx.lat != 0.0 || wx.lon != 0.0 {
+            city = if !wx.location.trim().is_empty()
+                && !wx.location.eq_ignore_ascii_case("Local Workstation")
+            {
+                wx.location.clone()
+            } else {
+                wx.city.clone()
+            };
+            region = wx.region.clone();
+            country = wx.country.clone();
+            lat = wx.lat;
+            lon = wx.lon;
+            source = if !wx.fix_source.is_empty() {
+                wx.fix_source.clone()
+            } else {
+                wx.source.clone()
+            };
+        } else if let Some(geo) = detect_auto_geo().await {
+            city = geo.location;
+            region = geo.region;
+            country = geo.country;
+            lat = geo.lat;
+            lon = geo.lon;
+            source = geo.source;
+        }
+    }
+
+    let client = state
+        .privacy
+        .resolve_outbound_client(Some("osint"))
+        .await
+        .ok()
+        .map(|t| t.client)
+        .or_else(|| {
+            reqwest::Client::builder()
+                .user_agent("StalwartCorset/2.5.8 (local-osint)")
+                .timeout(Duration::from_secs(10))
+                .build()
+                .ok()
+        });
+
+    let mut alerts: Vec<Value> = Vec::new();
+    let mut seismic: Vec<Value> = Vec::new();
+    let mut local_headlines: Vec<Value> = Vec::new();
+
+    if let Some(cli) = client {
+        let has_coords = lat.is_finite() && lon.is_finite() && (lat != 0.0 || lon != 0.0);
+        let news_query = if !city.is_empty() {
+            city.clone()
+        } else {
+            "United States infrastructure weather".to_string()
+        };
+        let news_url = format!(
+            "https://news.google.com/rss/search?q={}&hl=en-US&gl=US&ceid=US:en",
+            encode_url_query(&news_query)
+        );
+
+        let nws_fut = async {
+            if !has_coords {
+                return Vec::new();
+            }
+            let url = format!("https://api.weather.gov/alerts/active?point={lat:.4},{lon:.4}");
+            let Ok(resp) = cli
+                .get(&url)
+                .header("Accept", "application/geo+json")
+                .header("User-Agent", "StalwartCorset/2.5.8 (local-osint)")
+                .send()
+                .await
+            else {
+                return Vec::new();
+            };
+            if !resp.status().is_success() {
+                return Vec::new();
+            }
+            let Ok(v) = resp.json::<Value>().await else {
+                return Vec::new();
+            };
+            v.get("features")
+                .and_then(|f| f.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .take(6)
+                        .filter_map(|feat| {
+                            let p = feat.get("properties")?;
+                            Some(json!({
+                                "event": p.get("event").and_then(|x| x.as_str()).unwrap_or("Alert"),
+                                "severity": p.get("severity").and_then(|x| x.as_str()).unwrap_or("Unknown"),
+                                "headline": p.get("headline").and_then(|x| x.as_str()).unwrap_or(""),
+                                "area": p.get("areaDesc").and_then(|x| x.as_str()).unwrap_or(""),
+                                "expires": p.get("expires").and_then(|x| x.as_str()).unwrap_or(""),
+                            }))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let usgs_fut = async {
+            if !has_coords {
+                return Vec::new();
+            }
+            let url = format!(
+                "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude={lat:.4}&longitude={lon:.4}&maxradiuskm=300&limit=5&orderby=time"
+            );
+            let Ok(resp) = cli.get(&url).send().await else {
+                return Vec::new();
+            };
+            if !resp.status().is_success() {
+                return Vec::new();
+            }
+            let Ok(v) = resp.json::<Value>().await else {
+                return Vec::new();
+            };
+            v.get("features")
+                .and_then(|f| f.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .take(5)
+                        .filter_map(|feat| {
+                            let p = feat.get("properties")?;
+                            Some(json!({
+                                "mag": p.get("mag").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                "place": p.get("place").and_then(|x| x.as_str()).unwrap_or(""),
+                                "time_ms": p.get("time").and_then(|x| x.as_i64()).unwrap_or(0),
+                                "url": p.get("url").and_then(|x| x.as_str()).unwrap_or(""),
+                            }))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let rss_fut = async {
+            let Ok(resp) = cli.get(&news_url).send().await else {
+                return Vec::new();
+            };
+            if !resp.status().is_success() {
+                return Vec::new();
+            }
+            let Ok(xml) = resp.text().await else {
+                return Vec::new();
+            };
+            parse_google_news_rss(&xml, 6)
+        };
+
+        let (a, s, h) = tokio::join!(nws_fut, usgs_fut, rss_fut);
+        alerts = a;
+        seismic = s;
+        local_headlines = h;
+    }
+
+    if city.is_empty() {
+        city = "Local".into();
+    }
+    if source.is_empty() {
+        source = "offline".into();
+    }
+
+    let threat_level = if alerts.iter().any(|a| {
+        a.get("severity")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("Extreme") || s.eq_ignore_ascii_case("Severe"))
+    }) {
+        "ELEVATED"
+    } else if !alerts.is_empty() || !seismic.is_empty() {
+        "ADVISORY"
+    } else {
+        "NOMINAL"
+    };
+
+    let payload = json!({
+        "ok": true,
+        "threat_level": threat_level,
+        "city": city,
+        "location": city,
+        "region": region,
+        "country": country,
+        "lat": lat,
+        "lon": lon,
+        "latitude": lat,
+        "longitude": lon,
+        "source": source,
+        "alerts": alerts,
+        "seismic": seismic,
+        "local_headlines": local_headlines,
+        "headlines": local_headlines,
+        "alert_count": alerts.len(),
+        "headline_count": local_headlines.len(),
+        "updated_at": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    });
+
+    state.evolution.set_local_osint(payload.clone());
+
+    if !city.eq_ignore_ascii_case("Local")
+        && !city.eq_ignore_ascii_case("Unknown")
+        && !city.eq_ignore_ascii_case("Local Workstation")
+    {
+        let mut rt = state.runtime.lock().unwrap();
+        let prof = rt
+            .persisted
+            .operator_profile
+            .get_or_insert_with(CorsetOperatorProfile::default);
+        let blank_or_generic = prof.location.trim().is_empty()
+            || prof.location.trim().eq_ignore_ascii_case("Local")
+            || prof.location.trim().eq_ignore_ascii_case("Unknown")
+            || prof.location.trim().eq_ignore_ascii_case("Local Workstation");
+        if blank_or_generic || override_clean.is_some() {
+            prof.location = city.clone();
+            let _ = state.store.save_corset_state(&rt.persisted);
+        }
+    }
+
+    state.broadcast_event(json!({
+        "type": "osint_updated",
+        "osint": payload,
+    }));
+
+    payload
+}
+
+async fn handle_osint_get(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let cached = state.evolution.get_local_osint();
+    let has_data = cached
+        .get("updated_at")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.is_empty())
+        && cached
+            .get("city")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("Local"));
+    if has_data {
+        return Json(cached);
+    }
+    let fresh = refresh_local_osint(&state, None).await;
+    Json(fresh)
+}
+
+#[derive(Deserialize, Default)]
+struct OsintRefreshReq {
+    #[serde(default)]
+    location: Option<String>,
+}
+
+async fn handle_osint_post(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<OsintRefreshReq>>,
+) -> Json<Value> {
+    let loc_opt = body.and_then(|b| b.0.location);
+    let fresh = refresh_local_osint(&state, loc_opt.as_deref()).await;
+    Json(fresh)
+}
+
+async fn build_onboarding_status(state: &AppState) -> OnboardingStatus {
+    let (persisted, work_dir) = {
+        let rt = state.runtime.lock().unwrap();
+        (rt.persisted.clone(), rt.work_dir.clone())
+    };
+    let weather: WeatherSnapshot = state.weather.get_weather().await;
+    let local_osint = state.evolution.get_local_osint();
+    let (detailed_models, ollama_online) = state.ollama.models_detailed().await;
+    let can_chat_now = ollama_online && !detailed_models.is_empty();
+    let priv_st = state.privacy.status().await;
+    let tor_ready = priv_st.tor_installed || priv_st.tor_running;
+    let has_custom_workspace =
+        clean_path_string(&work_dir) != clean_path_string(&state.config.repo_dir);
+    compute_onboarding_status(
+        &persisted,
+        &work_dir,
+        &weather,
+        &local_osint,
+        can_chat_now,
+        tor_ready,
+        has_custom_workspace,
+    )
+}
+
+async fn handle_onboarding_get(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let onboarding = build_onboarding_status(&state).await;
+    let osint = state.evolution.get_local_osint();
+    let operator_profile = state
+        .runtime
+        .lock()
+        .unwrap()
+        .persisted
+        .operator_profile
+        .clone();
     Json(json!({
         "ok": true,
-        "threat_level": "NOMINAL",
-        "city": "Local",
-        "alerts": [],
-        "headlines": [],
-        "updated_at": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        "onboarding": onboarding,
+        "local_osint": osint,
+        "operator_profile": operator_profile,
     }))
+}
+
+#[derive(Deserialize, Default)]
+struct OnboardingUpdateReq {
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    preferred_name: Option<String>,
+    #[serde(default)]
+    role_or_title: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    organization: Option<String>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    communication: Option<String>,
+    #[serde(default)]
+    communication_style: Option<String>,
+    #[serde(default)]
+    bio_and_notes: Option<String>,
+    #[serde(default)]
+    bio: Option<String>,
+    #[serde(default)]
+    onboarding_completed: Option<bool>,
+    #[serde(default)]
+    onboarding_dismissed: Option<bool>,
+    #[serde(default)]
+    refresh_osint: Option<bool>,
+}
+
+async fn handle_onboarding_post(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<OnboardingUpdateReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let mut loc_for_osint: Option<String> = None;
+    let (operator_profile, onboarding_completed, onboarding_dismissed) = {
+        let mut rt = state.runtime.lock().unwrap();
+        let prof = rt
+            .persisted
+            .operator_profile
+            .get_or_insert_with(CorsetOperatorProfile::default);
+        if let Some(v) = req.display_name {
+            prof.display_name = v.trim().to_string();
+        }
+        if let Some(v) = req.preferred_name {
+            prof.preferred_name = v.trim().to_string();
+        }
+        if let Some(v) = req.role_or_title.or(req.role) {
+            prof.role_or_title = v.trim().to_string();
+        }
+        if let Some(v) = req.organization {
+            prof.organization = v.trim().to_string();
+        }
+        if let Some(v) = req.location {
+            let trimmed = v.trim().to_string();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&prof.location) {
+                loc_for_osint = Some(trimmed.clone());
+            }
+            prof.location = trimmed;
+        }
+        if let Some(v) = req.communication.or(req.communication_style) {
+            let clean = v.trim();
+            if !clean.is_empty() {
+                prof.communication = clean.to_string();
+            }
+        }
+        if let Some(v) = req.bio_and_notes.or(req.bio) {
+            prof.bio_and_notes = v.trim().to_string();
+        }
+        if let Some(done) = req.onboarding_completed {
+            rt.persisted.onboarding_completed = done;
+        }
+        if let Some(dis) = req.onboarding_dismissed {
+            rt.persisted.onboarding_dismissed = dis;
+        }
+        state
+            .store
+            .save_corset_state(&rt.persisted)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        (
+            rt.persisted.operator_profile.clone(),
+            rt.persisted.onboarding_completed,
+            rt.persisted.onboarding_dismissed,
+        )
+    };
+
+    let osint = if loc_for_osint.is_some() || req.refresh_osint == Some(true) {
+        refresh_local_osint(&state, loc_for_osint.as_deref()).await
+    } else {
+        state.evolution.get_local_osint()
+    };
+
+    let onboarding = build_onboarding_status(&state).await;
+    state.broadcast_event(json!({
+        "type": "onboarding_updated",
+        "onboarding": onboarding,
+        "operator_profile": operator_profile,
+        "onboarding_completed": onboarding_completed,
+        "onboarding_dismissed": onboarding_dismissed,
+    }));
+
+    Ok(Json(json!({
+        "ok": true,
+        "onboarding": onboarding,
+        "local_osint": osint,
+        "operator_profile": operator_profile,
+    })))
 }
 
 async fn handle_tactical() -> Json<Value> {
@@ -4345,5 +4881,34 @@ async fn handle_updater_launch_gui(State(state): State<Arc<AppState>>) -> Json<V
     match launch_standalone_updater(&state.config.repo_dir) {
         Ok(msg) => Json(json!({ "ok": true, "message": msg })),
         Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_google_news_rss;
+
+    #[test]
+    fn test_parse_google_news_rss_extracts_items() {
+        let sample = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title><![CDATA[Grid upgrade &amp; storm prep underway]]></title>
+    <link>https://news.example.com/grid</link>
+    <pubDate>Wed, 09 Dec 2026 12:00:00 GMT</pubDate>
+    <source url="https://news.example.com">Local Herald</source>
+  </item>
+  <item>
+    <title>Transit alert issued for downtown</title>
+    <link>https://news.example.com/transit</link>
+    <pubDate>Wed, 09 Dec 2026 11:15:00 GMT</pubDate>
+    <source>Metro Wire</source>
+  </item>
+</channel></rss>"#;
+        let parsed = parse_google_news_rss(sample, 5);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0]["title"], "Grid upgrade & storm prep underway");
+        assert_eq!(parsed[0]["source"], "Local Herald");
+        assert_eq!(parsed[1]["link"], "https://news.example.com/transit");
     }
 }

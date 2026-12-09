@@ -160,8 +160,9 @@
       </button>
     </div>
     <div class="status-right">
+      <button type="button" class="status-item setup-chip onboarding-chip is-hidden" id="onboardingChecklistChip" data-action="open-setup-modal" title="Initial Setup &amp; Customization Checklist">Checklist 0/7</button>
       <button class="status-item setup-chip" id="setupStatusChip" data-action="open-setup-modal" title="Animated Prerequisite Readiness & Model Pull Status">Setup</button>
-      <button class="status-item app-update-chip" id="appUpdateChip" data-action="open-updater-modal" title="Check for Stalwart Corset releases and apply verified updates">v2.5.7</button>
+      <button class="status-item app-update-chip" id="appUpdateChip" data-action="open-updater-modal" title="Check for Stalwart Corset releases and apply verified updates">v2.5.8</button>
       <button class="status-item privacy-chip is-clandestine" id="privacyStatusChip" data-action="open-privacy-modal" title="Proton VPN / Tor Fail-Closed Routing & Zero-Trace Policy">Proton/Tor</button>
       <button class="status-item mux-chip" id="muxStatusChip" data-action="open-mux-modal" title="VPN / Tor / Ephemeral Browser Multiplexer">Mux 0</button>
       <button class="status-item chroma-status" id="chromaStatusChip" data-action="chroma-inspect" title="Living 24-Bit Complementary Chroma Engine">
@@ -197,7 +198,7 @@
       <img class="wm-corset" src="assets/brand-corset-wordmark.svg?v=20261128-10" alt="Corset">
       <img class="badge-icon badge-icon-corset" src="assets/corset-v2-128.png?v=20261128-10" alt="Corset Icon">
     </div>
-    <div class="boot-sub">v2.5.7 · Native Rust &amp; Local Abliterated Harness</div>
+    <div class="boot-sub">v2.5.8 · Native Rust &amp; Local Abliterated Harness</div>
     <div class="boot-progress-wrap">
       <div class="boot-progress-meta">
         <span id="bootStageLabel">Initializing Falcon Technix Kernel…</span>
@@ -224,10 +225,17 @@
       <img class="boot-emblem" src="assets/corset-v2-128.png?v=20261128-10" alt="Corset">
       <img class="boot-seal" src="assets/stalwart-64.png?v=20261128-10" alt="Stalwart">
     </div>
-    <div class="boot-kicker">SUBSYSTEM PREREQUISITE READINESS</div>
-    <h2 class="boot-title">Corset <span>Setup</span></h2>
+    <div class="boot-kicker" id="prereqKicker">SUBSYSTEM PREREQUISITE READINESS</div>
+    <h2 class="boot-title" id="prereqTitle">Corset <span>Setup</span></h2>
     <div class="boot-sub" id="prereqSubTitle">Checking Native Rust Engine subsystems and chat readiness…</div>
     <div class="prereq-chat-banner" id="prereqChatBanner">Checking whether Corset fast chat is ready…</div>
+    <div class="prereq-location-banner" id="prereqLocationBanner">
+      <div class="prereq-loc-meta">
+        <strong>Auto-Location &amp; Local OSINT</strong>
+        <span id="prereqLocationDetail">Detecting local region &amp; OSINT feeds…</span>
+      </div>
+      <button type="button" class="btn sm" id="prereqRefreshOsintBtn" data-action="refresh-local-osint">Refresh Location</button>
+    </div>
     <div class="boot-progress-wrap">
       <div class="boot-progress-meta">
         <span id="prereqStageLabel">Initializing…</span>
@@ -236,9 +244,36 @@
       <div class="boot-progress-track"><span id="prereqProgressFill" style="width:0%"></span></div>
     </div>
     <div class="boot-steps" id="prereqComponentsList"></div>
+    <div class="onboarding-section" id="onboardingChecklistSection">
+      <div class="onboarding-head">
+        <span class="onboarding-kicker">CUSTOMIZATION &amp; INITIAL RUN CHECKLIST</span>
+        <span class="onboarding-progress-label" id="onboardingProgressLabel">0 of 7 ready</span>
+      </div>
+      <div class="boot-progress-track"><span id="onboardingProgressFill" style="width:0%"></span></div>
+      <div class="onboarding-list" id="onboardingChecklistList"></div>
+    </div>
+    <form class="onboarding-form" id="onboardingQuickForm">
+      <div class="onboarding-form-grid">
+        <label class="onboarding-field"><span>Name / Handle</span><input class="input" id="obDisplayName" type="text" placeholder="Your name or handle" autocomplete="off"></label>
+        <label class="onboarding-field"><span>Call Me (Callsign)</span><input class="input" id="obPreferredName" type="text" placeholder="How Corset addresses you" autocomplete="off"></label>
+        <label class="onboarding-field"><span>Role / Focus</span><input class="input" id="obRole" type="text" placeholder="Developer, Analyst, Researcher..." autocomplete="off"></label>
+        <label class="onboarding-field"><span>Team / Org (Optional)</span><input class="input" id="obOrg" type="text" placeholder="Team or Personal" autocomplete="off"></label>
+        <label class="onboarding-field"><span>City / Region (Auto-detected)</span><input class="input" id="obLocation" type="text" placeholder="Auto-detecting or enter City, State" autocomplete="off"></label>
+        <label class="onboarding-field"><span>Communication Style</span>
+          <select class="input" id="obComm">
+            <option value="Direct, technical, concise">Direct, technical, concise</option>
+            <option value="Conversational, plain">Conversational, plain</option>
+            <option value="Detailed step-by-step">Detailed step-by-step</option>
+            <option value="Minimal bullets">Minimal bullets</option>
+          </select>
+        </label>
+      </div>
+      <label class="onboarding-field onboarding-field-full"><span>Standing Context &amp; Hardware Notes (Optional)</span><input class="input" id="obBio" type="text" placeholder="Hardware rig, standing rules, or project notes..." autocomplete="off"></label>
+    </form>
     <div class="prereq-actions">
-      <button type="button" class="btn" id="prereqRunBtn" data-action="run-prereq-setup">Install Missing Prerequisites</button>
-      <button type="button" class="btn" id="prereqProfileBtn" data-action="operator-profile">Personalize Profile (Optional)</button>
+      <button type="button" class="btn" id="prereqRunBtn" data-action="run-prereq-setup">Install Missing Prereqs</button>
+      <button type="button" class="btn" id="prereqDismissOnboardingBtn" data-action="dismiss-onboarding">Skip for Now</button>
+      <button type="button" class="btn" id="prereqSaveOnboardingBtn" data-action="save-onboarding">Save Customization</button>
       <button type="button" class="btn btn-primary" id="prereqChatNowBtn" data-action="close-setup-modal">Start Talking to Corset</button>
     </div>
   </div>

@@ -1598,16 +1598,15 @@ body.is-resizing-col .app-body, body.is-resizing-row .app-body { transition: non
   .status-item { padding: 2px 5px; }
 }
 @container (max-width: 1520px) {
-  #statusCursor, #statusEncoding, #statusLanguage { display: none; }
+  #statusCursor, #statusEncoding, #statusLanguage, #statusTokens { display: none; }
 }
 @container (max-width: 1360px) {
-  .status-synced, .status-sep { display: none; }
+  .status-synced, .status-sep, #statusCenterText, .status-problems, #chromaStatusText { display: none; }
 }
 @container (max-width: 1220px) {
-  .status-center, .status-problems, #chromaStatusText { display: none; }
+  .status-center { display: none; }
 }
 @container (max-width: 1040px) {
-  #statusTokens { display: none; }
   .status-item { padding: 2px 5px; }
 }
 @media (max-width: 960px) {
@@ -6592,7 +6591,9 @@ body.no-animations * {
   display: none !important;
 }
 .prereq-card {
-  width: min(560px, calc(100vw - 32px));
+  width: min(680px, calc(100vw - 28px));
+  max-height: min(92vh, 840px);
+  overflow-y: auto;
 }
 .prereq-chat-banner {
   margin: 10px 0 8px;
@@ -6609,11 +6610,144 @@ body.no-animations * {
   background: rgba(16, 185, 129, 0.14);
   color: #a7f3d0;
 }
+.prereq-location-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 6px 0 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+  text-align: left;
+}
+.prereq-loc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.prereq-loc-meta strong {
+  font-size: 11px;
+  color: #bae6fd;
+  letter-spacing: 0.04em;
+}
+.prereq-loc-meta span {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onboarding-section {
+  margin: 12px 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(241, 180, 103, 0.28);
+  background: rgba(20, 15, 25, 0.82);
+  text-align: left;
+}
+.onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.onboarding-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #f1b467;
+}
+.onboarding-progress-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #86efac;
+}
+.onboarding-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+.onboarding-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.onboarding-item.is-done {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+.onboarding-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: #f59e0b;
+}
+.onboarding-item.is-done .onboarding-dot {
+  background: #10b981;
+}
+.onboarding-item-body {
+  flex: 1;
+  min-width: 0;
+}
+.onboarding-item-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.onboarding-item-detail {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onboarding-form {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(15, 11, 20, 0.72);
+  text-align: left;
+}
+.onboarding-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.onboarding-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.onboarding-field span {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.onboarding-field-full {
+  margin-top: 8px;
+}
+.onboarding-chip {
+  border-color: rgba(241, 180, 103, 0.55);
+  background: rgba(241, 180, 103, 0.14);
+  color: #fde68a;
+}
+.onboarding-chip.is-hidden {
+  display: none !important;
+}
 .prereq-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .composer-mode-pill {
