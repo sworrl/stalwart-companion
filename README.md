@@ -148,16 +148,142 @@ Remove-Item "$env:LOCALAPPDATA\Programs\FalconTechnix\Stalwart" -Recurse -Force 
 
 To also remove Ollama models if you no longer use Ollama, run `ollama rm` on installed models or uninstall Ollama from Windows **Installed apps**.
 
+## Architecture and Full Stack
+
+Stalwart Corset runs across four local pieces: a thin Windows WebView2 window, a plain HTML/CSS/JS frontend, a native Rust HTTP/SSE server, and Ollama for local inference. Nothing phones home. Every piece talks over loopback (`127.0.0.1`) and flat JSON or JSONL files on disk so you can hot-swap the UI or restart the server without closing your window.
+
+```mermaid
+flowchart TD
+  winHost["stalwart-window.exe (Windows WebView2 Host)"] -->|"HTTP and SSE on 127.0.0.1:4173"| axumSrv["stalwart-rust-server.exe (Axum and Tokio)"]
+  extBrowser["Any Local Browser"] -->|"HTTP and SSE on 127.0.0.1:4173"| axumSrv
+  axumSrv -->|"Serves static assets (no-store)"| uiFiles["corset-ui (HTML, CSS, vanilla JS)"]
+  axumSrv -->|"Streaming chat, thinking, vision"| ollamaSvc["Ollama (127.0.0.1:11434)"]
+  axumSrv -->|"SOCKS5h remote DNS and control"| privMesh["Tor (127.0.0.1:9050), VPN, I2P, Usenet"]
+  axumSrv -->|"WebSocket CDP control"| cdpChrome["Headless Chromium Instances"]
+  axumSrv -->|"Reads and writes state, skills, CVEs"| localDisk["Local Disk (%LOCALAPPDATA%\\Programs\\FalconTechnix\\Stalwart)"]
+  axumSrv -->|"Optional memory and debugger IPC"| assemView["AssemView Daemon (optional)"]
+```
+
+### What Is Used Where and Why
+
+- `stalwart-window.exe` wraps Microsoft Edge WebView2 (`WebView2Loader.dll` and `Microsoft.Web.WebView2.WinForms.dll`) instead of bundling Electron or another copy of Chromium. Keeping the window as its own thin process pointing at `http://127.0.0.1:4173` lets `safe_self_modify.ps1` rebuild and restart `stalwart-rust-server.exe` without killing your window, and the page reconnects over SSE when port `4173` comes back.
+- `corset-ui/` (`index.html`, `styles.css`, `app.js`, `airframes.js`, `browser-app.html`) is plain HTML, CSS, and vanilla JS with zero Node runtime, zero bundler, and zero external CDN scripts. Axum serves those files straight from `--ui-dir` with `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` so edits show up on reload. `tools/validate_ui.py` checks HTML/CSS/JS brace balance and syntax before deploy, and `/api/corset/ui/reload` pushes a live refresh over `/api/corset/events`.
+- `stalwart-rust/` (`stalwart-server`) builds as a `windows_subsystem = "windows"` native Rust binary so scheduled tasks and background spawns never flash console windows (`process.rs` also sets `CREATE_NO_WINDOW = 0x08000000` on child processes). Running in Rust instead of Python or Node keeps idle memory small and handles parallel SSE chat turns and multiplexed Tor lanes without GIL contention.
+- Key Rust crates in `stalwart-rust/Cargo.toml`:
+  - `tokio`, `axum`, and `tower-http` run the async runtime, 70+ `/api/corset/*` REST/SSE routes, and local UI serving.
+  - `reqwest` with `rustls-tls` and `socks` gives pure-Rust TLS (no OpenSSL DLL installs on Windows) plus `socks5h://` remote DNS resolution so DNS queries go through Tor instead of clearnet.
+  - `tokio-tungstenite` drives headless Chromium over raw WebSocket Chrome DevTools Protocol (CDP) with zero Puppeteer or Node dependencies.
+  - `sysinfo` collects CPU/RAM metrics alongside `nvidia-smi` polling for GPU VRAM, thermals, and board power.
+  - `sha2`, `hex`, `regex`, `serde`, `serde_json`, `chrono`, `uuid`, and `clap` handle GGUF hashing, media deduplication, tool parsing, disk JSON state, timestamps, IDs, and CLI flags.
+- Ollama (`127.0.0.1:11434`) handles CUDA and CPU model inference, GGUF loading, base64 vision inputs, streaming thinking tokens, and instant VRAM eviction (`keep_alive: 0` for Gaming Mode) without statically linking CUDA into the Rust server.
+
+### How a Chat Turn Works End-to-End
+
+When you send a message, the UI opens an SSE stream on `POST /api/corset/turn` and runs through a tight loop:
+
+1. `routes.rs` gathers the active workspace file tree, optional `operator_profile` from `state/corset/state.json`, active privacy routing mode, matching `skills/*/SKILL.md` guides, and tool definitions via `tools.rs::build_agent_system_prompt`.
+2. `ollama.rs` streams reasoning and reply tokens while `tools.rs` tunes the thinking budget dynamically. Every streamed slice passes through `tripwire.rs::inspect_stream_chunk` to catch unprompted remote script-execution injection (`irm ... | iex`, encoded PowerShell, `FromBase64String`) before anything runs.
+3. `tools.rs::extract_tool_calls` parses native JSON tool calls or raw `<tool_call>` blocks. `execute_agent_tool` executes the requested tool (files, PowerShell, search, Tor fetch, browser CDP, media download/vision, CVE lookup, or AssemView), feeds output back to the model, and loops until the turn finishes.
+4. Messages typed mid-turn queue through `POST /api/corset/turn/queue` (`QueuedTurnMessage`). Clicking **Send Now** triggers a `watch::Sender<bool>` cancel signal on the active stream and runs the queued message right away. Clicking Stop (`POST /api/corset/stop`) halts streaming while keeping partial output.
+
+At startup, `main.rs` also runs three Tokio background loops:
+
+- Every 20 seconds: the transport watchdog checks if `auto_tor` is enabled with no anonymous transport active, calls `privacy.rs::auto_heal_transport`, and pushes `privacy_status` over SSE.
+- Three seconds after boot, then every 7,200 seconds (12 times per day): the CVE/KEV daemon syncs updates through `privacy.resolve_outbound_client` (fails closed if no clean transport is up) and skips whenever Gaming Mode is active.
+- Eight seconds after boot, then every 90 seconds: `evolution.rs` scans local workspace telemetry and journals purely offline with zero clearnet traffic, also pausing in Gaming Mode.
+
+### Rust Workspace and Module Map
+
+The Cargo workspace in `stalwart-rust/` is organized into three crates:
+
+| Crate | Purpose |
+|---|---|
+| `crates/stalwart-gguf` | Binary GGUF header/KV/tensor parser, SHA-256 verification, trailing-payload scanner, Jinja chat template risk audit, and publisher blocklist (`BLOCKLISTED_PUBLISHERS`) |
+| `crates/stalwart-core` | Core subsystems: Ollama client, privacy/Tor manager, network muxer, multi-tier search, anon/OSINT tools, Usenet NNTP/Newznab, CDP browser controller, media pipeline, CVE DB, telemetry, setup, state store, tripwires, hidden process helper |
+| `crates/stalwart-server` | Axum router (`routes.rs`), shared `AppState` (`state.rs`), tool dispatch and prompts (`tools.rs`), multi-phase orchestrator (`orchestrator.rs`), self-tasks (`selftasks.rs`), self-evolution (`evolution.rs`), CLI entry (`main.rs`) |
+
+Inside `stalwart-core`, modules are split cleanly by job:
+
+- `ollama.rs` streams chat/vision completions, queries installed or loaded models (`tags` and `ps`), and unloads VRAM with `keep_alive: 0`.
+- `privacy.rs` builds fail-closed `reqwest::Client` instances across modes (`tor_or_proton`, `proton_and_tor`, `tor`, `proton`, `i2p`, `custom_proxy`, `any_anon`), installs and starts the Tor Expert Bundle, checks for NextDNS leaks, verifies exit IPs, rotates circuits, and wipes traces.
+- `muxer.rs` manages isolated parallel browser/HTTP lanes so concurrent tasks do not share cookies, tabs, or exit IPs.
+- `search.rs` layers optional JSON search APIs, keyless RSS/Atom feeds, privacy engines, and headless Chromium fallback.
+- `anon_tools.rs` handles remote DNS-over-HTTPS (`Quad9` and `Cloudflare`), RDAP domain lookups, Certificate Transparency subdomain discovery, `.onion` probes, plus I2P and IPFS fetches.
+- `usenet.rs` runs a direct NNTP/NNTPS client (`list_groups`, `group_info`, `search_headers` / XOVER, `read_article`) plus Newznab and public NZB search. Credentials stay inside `state/privacy/usenet.json` and are redacted from prompts, logs, UI payloads, and release zips.
+- `browser.rs` launches ephemeral headless Edge/Chrome processes over WebSocket CDP to click, navigate, scroll, run JS, index elements, and capture screenshots.
+- `media.rs` scrapes image and video URLs, downloads over privacy or direct clients with bounded concurrency, deduplicates by SHA-256, organizes local galleries, and prepares base64 frames for `inspect_media`.
+- `cve_db.rs` keeps a local CVE + CISA KEV store synced from CISA KEV, NVD API 2.0, CIRCL, FIRST EPSS, and OSV, ranked locally with BM25 + 3-gram scoring.
+- `setup.rs` detects NVIDIA VRAM tiers or CPU fallback, checks WebView2 and Ollama, pulls tier-matched models, sets `OLLAMA_CONTEXT_LENGTH=16384`, installs Tor, and streams setup progress.
+- `gamemode.rs` and `telemetry.rs` back 1-click Gaming Mode (evicting Ollama VRAM and pausing background sweeps) plus live GPU/RAM/CPU/thermal telemetry (`GET /api/vram`, `GET /api/corset/telemetry`).
+- `workspace.rs`, `state_store.rs`, `weather.rs`, `tripwire.rs`, and `process.rs` handle scoped workspace file operations, `state/corset/state.json` persistence, ambient weather/chroma state, stream safety checks, and zero-console Windows subprocesses.
+
+### Privacy, Search Backends, and Routing Explained
+
+Public HTML search engines routinely block or CAPTCHA shared Tor exit IPs. To avoid breaking silently when one site blocks Tor, `search.rs` falls through four layers:
+
+1. Optional official search APIs (Brave Search, Tavily, Serper, or a self-hosted SearXNG URL configured in the Privacy modal) return clean JSON directly over your chosen transport.
+2. Keyless RSS/Atom endpoints (Bing RSS, Google News RSS, and Reddit Atom) need no API keys and survive Tor exit IPs better than JavaScript search pages.
+3. Privacy engines and technical registries (Mojeek, Marginalia, OSV, NVD, CIRCL, RDAP, Certificate Transparency) fill in non-JS web and infrastructure queries.
+4. Isolated headless Chromium lanes (`browser.rs` + `muxer.rs`) pinned to your SOCKS5h proxy load JavaScript-heavy pages directly, pull rendered DOM text or screenshots, and wipe temp profiles afterward.
+
+### Agent Tool Belt
+
+Inside `stalwart-server/src/tools.rs`, the model can call structured tools across eight groups:
+
+| Group | Tools and Actions |
+|---|---|
+| Files and Local Shell | `read_file`, `write_file`, `edit_file`, `list_dir`, `grep_search`, `find_files`, `run_shell`, `system_info` |
+| Web, Tor, and Recon | `web_search`, `deep_web_search`, `darkweb_search`, `web_fetch`, `investigate_target`, `anon_status`, `anon_dns_lookup`, `anon_rdap_lookup`, `anon_onion_probe`, `anon_ct_subdomains`, `i2p_fetch`, `ipfs_fetch` |
+| Usenet / NNTP | `usenet_tool` (`status`, `test`, `list_groups`, `group_info`, `search_headers`, `read_article`, `indexer_search`, `public_search`) |
+| Browser CDP and Muxer | `browser_navigate`, `browser_click`, `browser_type`, `browser_scroll`, `browser_eval`, `browser_screenshot`, `mux_status`, `mux_open_lane`, `mux_browse`, `mux_fanout`, `mux_wipe` |
+| Media and Local Vision | `media_harvest`, `media_download`, `media_organize`, `inspect_media` |
+| Vulnerabilities | `cve_lookup` |
+| Debugger (`assemview`) | `health`, `snapshot`, `capture_snapshot`, `freeze`, `thaw`, `registers`, `disasm`, `processes`, `modules`, `breakpoints`, `memory_map`, `memory_read`, `memory_write`, `memory_dump`, `memory_search`, `memory_chain`, `attach`, `command` |
+| Orchestration and Window Control | `orchestrate_goal`, `spawn_subagent`, `message_subagent`, `update_focus`, `update_steps`, `update_workspace_pane`, `search_skills`, `read_skill`, `save_skill`, `register_agent_tool`, `sync_agent_toolset`, `invoke_agent_tool`, `capture_window`, `send_window_input`, `safe_self_modify` |
+
+### Guardrails, Self-Update Gate, and Release Pipeline
+
+- `stalwart-gguf` and `tools/gguf_guard.py` (tested by `tools/test_gguf_guard.py`) audit local Ollama GGUF blobs and manifests: publisher blocklists, header/count bounds, trailing bytes after tensor data, Jinja chat template risk checks, and SHA-256 digests.
+- `tripwire.rs` monitors live model stream output for unprompted remote script-execution injection (`irm ... | iex`, encoded PowerShell, `FromBase64String`, etc.) outside direct user instructions.
+- `tools/safe_self_modify.ps1` (`-Mode verify`, `deploy`, or `rollback`) runs `tools/validate_ui.py` and `cargo test --workspace`, compiles release `stalwart-server.exe`, snapshots a backup under `%LOCALAPPDATA%\Programs\FalconTechnix\Stalwart\backups\`, swaps the binary and UI without touching `state/corset/state.json` or killing `stalwart-window.exe`, checks `http://127.0.0.1:4173/api/status`, pushes `/api/corset/ui/reload`, and rolls back automatically on failure.
+- `installer/build-release.ps1` packages the release Rust server, `corset-ui/`, `skills/`, `config/`, and WebView2 host binaries (`stalwart-window.exe` + `WebView2Loader.dll`), scans every staged file for accidental host paths or secrets, writes `Stalwart-Corset-v<ver>-win64.zip`, and outputs `SHA256SUMS.txt`. `install.ps1` and `installer/Install-Stalwart-Corset.bat` fetch that release and invoke `installer/install-stalwart-corset.ps1` (serving `installer/installer-ui.html` during interactive setup).
+
+### On-Disk Install Layout
+
+After installation on Windows, runtime files live under `%LOCALAPPDATA%\Programs\FalconTechnix\Stalwart\`:
+
+```text
+%LOCALAPPDATA%\Programs\FalconTechnix\Stalwart\
++-- stalwart-rust-server.exe      # Native Rust HTTP/SSE backend (runs hidden at logon)
++-- stalwart-window.exe           # Edge WebView2 desktop shell + WebView2Loader.dll
++-- corset-ui\                    # Static HTML/CSS/JS workspace UI (hot-reloadable)
++-- skills\                       # Dynamic markdown skill modules (*/SKILL.md)
++-- config\                       # Model tier defaults (local_models.json)
++-- backups\                      # Pre-deploy rollback snapshots + LATEST.txt
+\-- state\
+    +-- corset\state.json         # Conversations, workspaces, automations, optional operator_profile
+    +-- privacy\                  # Routing config + redacted Usenet config (usenet.json)
+    +-- self-improve\             # Offline evolution journal (journal.json)
+    \-- cve_db\                   # Synced local CVE + CISA KEV + EPSS index
+```
+
 ## Build from Source
 
-Prerequisites: Windows 10/11, Rust toolchain (`cargo`), and Python 3 (for UI syntax validation).
+Prerequisites: Windows 10/11, Rust toolchain (`cargo`), and Python 3 (for UI syntax validation and optional `tools/gguf_guard.py` / helper scripts).
 
 ```powershell
+python .\tools\validate_ui.py
 cd stalwart-rust
 cargo test --workspace
 cargo build --release -p stalwart-server
 cd ..
 powershell -ExecutionPolicy Bypass -File .\installer\build-release.ps1
+```
+
+To deploy updates safely to a running local install with automatic backup, health verification, and live UI hot-reload:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\safe_self_modify.ps1 -Mode deploy
 ```
 
 ## License
