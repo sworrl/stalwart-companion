@@ -1,10 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use axum::extract::State;
-use axum::http::{header, StatusCode};
-use axum::response::{Html, IntoResponse};
-use axum::routing::{get, post};
-use axum::{Json, Router};
+mod gui;
+
 use chrono::Local;
 use clap::Parser;
 use reqwest::Client;
@@ -22,12 +19,14 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::net::TcpListener;
 
-const UI_HTML: &str = include_str!("ui.html");
-const EMBLEM_PNG: &[u8] = include_bytes!("../../../../corset-ui/assets/stalwart-corset-128.png");
+pub(crate) const EMBLEM_PNG: &[u8] =
+    include_bytes!("../../../../corset-ui/assets/stalwart-corset-128.png");
+pub(crate) const GITHUB_RELEASES_URL: &str =
+    "https://github.com/sworrl/stalwart-companion/releases";
 
 #[derive(Parser, Debug, Clone)]
 #[command(
@@ -70,6 +69,32 @@ struct Cli {
     /// Server port to register and health-check (default 4173).
     #[arg(long, default_value_t = 4173)]
     port: u16,
+
+    /// Uninstall Stalwart Corset cleanly (preserves state/ unless --wipe-data is passed).
+    #[arg(long, default_value_t = false)]
+    uninstall: bool,
+
+    /// Wipe user state/ and backups/ along with installed binaries during --uninstall.
+    #[arg(long, default_value_t = false)]
+    wipe_data: bool,
+
+    /// Uninstall while preserving state/ and backups/, then perform a clean reinstall.
+    #[arg(long, default_value_t = false)]
+    reinstall_keep_data: bool,
+
+    /// Uninstall wiping state/ and backups/, then perform a clean fresh install.
+    #[arg(long, default_value_t = false)]
+    reinstall_fresh: bool,
+
+    /// Render the native updater window, save a PNG screenshot to this path, and exit.
+    #[arg(long)]
+    screenshot: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UninstallMode {
+    KeepData,
+    WipeAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,23 +131,23 @@ pub fn determine_install_mode(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct StepItem {
-    id: String,
-    label: String,
-    status: String,
-    detail: String,
+pub(crate) struct StepItem {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct RunOptions {
-    install_core: bool,
-    install_prereqs: bool,
-    install_tor_cve: bool,
-    register_shortcuts: bool,
+pub(crate) struct RunOptions {
+    pub install_core: bool,
+    pub install_prereqs: bool,
+    pub install_tor_cve: bool,
+    pub register_shortcuts: bool,
     #[serde(default)]
-    feed_url: String,
+    pub feed_url: String,
     #[serde(default = "default_true")]
-    launch_after: bool,
+    pub launch_after: bool,
 }
 
 fn default_true() -> bool {
@@ -143,52 +168,97 @@ impl Default for RunOptions {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct ComponentInventoryItem {
-    id: String,
-    name: String,
-    status: String,
-    version: String,
-    detail: String,
+pub(crate) struct ComponentInventoryItem {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub version: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct AppUiState {
-    mode: InstallMode,
-    mode_label: String,
-    install_dir: String,
-    feed_url: String,
-    installed_version: Option<String>,
-    latest_version: Option<String>,
-    latest_sha256: String,
-    gpu_name: String,
-    gpu_vram_gb: f64,
-    fast_model: String,
-    heavy_model: String,
-    ollama_installed: bool,
-    ollama_version: String,
-    installed_models: Vec<String>,
-    tor_installed: bool,
-    tor_version: String,
-    cve_count: usize,
-    state_preserved: bool,
-    components: Vec<ComponentInventoryItem>,
-    running: bool,
-    done_ok: bool,
-    pct: u8,
-    stage_message: String,
-    steps: Vec<StepItem>,
-    logs: Vec<String>,
+pub(crate) struct AppUiState {
+    pub mode: InstallMode,
+    pub mode_label: String,
+    pub install_dir: String,
+    pub feed_url: String,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub latest_sha256: String,
+    pub gpu_name: String,
+    pub gpu_vram_gb: f64,
+    pub fast_model: String,
+    pub heavy_model: String,
+    pub ollama_installed: bool,
+    pub ollama_version: String,
+    pub installed_models: Vec<String>,
+    pub tor_installed: bool,
+    pub tor_version: String,
+    pub cve_count: usize,
+    pub state_preserved: bool,
+    pub components: Vec<ComponentInventoryItem>,
+    pub running: bool,
+    pub done_ok: bool,
+    pub pct: u8,
+    pub stage_message: String,
+    pub steps: Vec<StepItem>,
+    pub logs: Vec<String>,
 }
 
-struct SharedState {
-    install_dir: PathBuf,
-    port: u16,
-    ui_state: Mutex<AppUiState>,
-    manifest: Mutex<Option<ReleaseManifestInfo>>,
+pub(crate) struct SharedState {
+    pub install_dir: PathBuf,
+    pub port: u16,
+    pub ui_state: Mutex<AppUiState>,
+    pub manifest: Mutex<Option<ReleaseManifestInfo>>,
+    pub repaint_ctx: Mutex<Option<egui::Context>>,
+    pub probe_done: AtomicBool,
 }
 
 impl SharedState {
-    fn log(&self, msg: impl Into<String>) {
+    fn new(install_dir: PathBuf, port: u16, feed_url: String) -> Self {
+        Self {
+            install_dir: install_dir.clone(),
+            port,
+            ui_state: Mutex::new(AppUiState {
+                mode: InstallMode::FreshInstall,
+                mode_label: "CHECKING".into(),
+                install_dir: install_dir.to_string_lossy().into_owned(),
+                feed_url,
+                installed_version: None,
+                latest_version: None,
+                latest_sha256: String::new(),
+                gpu_name: "Probing...".into(),
+                gpu_vram_gb: 0.0,
+                fast_model: String::new(),
+                heavy_model: String::new(),
+                ollama_installed: false,
+                ollama_version: String::new(),
+                installed_models: Vec::new(),
+                tor_installed: false,
+                tor_version: String::new(),
+                cve_count: 0,
+                state_preserved: false,
+                components: Vec::new(),
+                running: false,
+                done_ok: false,
+                pct: 0,
+                stage_message: "Checking local state and release feed...".into(),
+                steps: default_steps(),
+                logs: Vec::new(),
+            }),
+            manifest: Mutex::new(None),
+            repaint_ctx: Mutex::new(None),
+            probe_done: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn request_repaint(&self) {
+        if let Some(ctx) = self.repaint_ctx.lock().unwrap().as_ref() {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn log(&self, msg: impl Into<String>) {
         let mut st = self.ui_state.lock().expect("ui_state mutex");
         let ts = Local::now().format("%H:%M:%S");
         st.logs.push(format!("[{ts}] {}", msg.into()));
@@ -196,14 +266,18 @@ impl SharedState {
             let excess = st.logs.len() - 200;
             st.logs.drain(0..excess);
         }
+        drop(st);
+        self.request_repaint();
     }
 
-    fn set_step(&self, id: &str, status: &str, detail: impl Into<String>) {
+    pub(crate) fn set_step(&self, id: &str, status: &str, detail: impl Into<String>) {
         let mut st = self.ui_state.lock().expect("ui_state mutex");
         if let Some(item) = st.steps.iter_mut().find(|s| s.id == id) {
             item.status = status.to_string();
             item.detail = detail.into();
         }
+        drop(st);
+        self.request_repaint();
     }
 }
 
@@ -267,51 +341,38 @@ fn main() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let code = rt.block_on(async_main(cli));
-    std::process::exit(code);
-}
 
-async fn async_main(cli: Cli) -> i32 {
     let install_dir = cli.install_dir.clone().unwrap_or_else(default_install_dir);
     let feed_url = cli
         .feed_url
         .clone()
         .unwrap_or_else(|| DEFAULT_UPDATE_FEED_URL.to_string());
+    let shared = Arc::new(SharedState::new(install_dir, cli.port, feed_url.clone()));
 
-    let shared = Arc::new(SharedState {
-        install_dir: install_dir.clone(),
-        port: cli.port,
-        ui_state: Mutex::new(AppUiState {
-            mode: InstallMode::FreshInstall,
-            mode_label: "CHECKING".into(),
-            install_dir: install_dir.to_string_lossy().into_owned(),
-            feed_url: feed_url.clone(),
-            installed_version: None,
-            latest_version: None,
-            latest_sha256: String::new(),
-            gpu_name: "Probing...".into(),
-            gpu_vram_gb: 0.0,
-            fast_model: String::new(),
-            heavy_model: String::new(),
-            ollama_installed: false,
-            ollama_version: String::new(),
-            installed_models: Vec::new(),
-            tor_installed: false,
-            tor_version: String::new(),
-            cve_count: 0,
-            state_preserved: false,
-            components: Vec::new(),
-            running: false,
-            done_ok: false,
-            pct: 0,
-            stage_message: "Checking local state and release feed...".into(),
-            steps: default_steps(),
-            logs: Vec::new(),
-        }),
-        manifest: Mutex::new(None),
+    if cli.check
+        || cli.install
+        || cli.update
+        || cli.prereqs_only
+        || cli.uninstall
+        || cli.reinstall_keep_data
+        || cli.reinstall_fresh
+    {
+        let code = rt.block_on(run_cli_mode(cli, Arc::clone(&shared), &feed_url));
+        std::process::exit(code);
+    }
+
+    // Native custom-decorated Rust GUI mode: kick off probe in background so window appears immediately.
+    let probe_shared = Arc::clone(&shared);
+    let probe_feed = feed_url;
+    rt.spawn(async move {
+        probe_environment(&probe_shared, Some(&probe_feed)).await;
     });
+    let code = gui::run_native_gui(shared, rt, cli.screenshot);
+    std::process::exit(code);
+}
 
-    probe_environment(&shared, Some(&feed_url)).await;
+async fn run_cli_mode(cli: Cli, shared: Arc<SharedState>, feed_url: &str) -> i32 {
+    probe_environment(&shared, Some(feed_url)).await;
 
     if cli.check {
         let snap = shared.ui_state.lock().unwrap().clone();
@@ -322,106 +383,45 @@ async fn async_main(cli: Cli) -> i32 {
         return 0;
     }
 
-    if cli.install || cli.update || cli.prereqs_only {
-        let opts = RunOptions {
-            install_core: !cli.prereqs_only,
-            install_prereqs: true,
-            install_tor_cve: !cli.skip_tor,
-            register_shortcuts: !cli.prereqs_only,
-            feed_url,
-            launch_after: !cli.no_launch,
+    if cli.uninstall {
+        let mode = if cli.wipe_data {
+            UninstallMode::WipeAll
+        } else {
+            UninstallMode::KeepData
         };
-        return match run_unified_pipeline(Arc::clone(&shared), opts).await {
+        return match run_uninstall(shared, mode, Some(feed_url.to_string()), false).await {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("[UPDATER ERROR] {e}");
+                eprintln!("[UNINSTALL ERROR] {e}");
                 1
             }
         };
     }
 
-    // GUI launcher mode: serve local web UI on ephemeral port and open standalone Edge/Chrome window.
-    let app = Router::new()
-        .route("/", get(|| async { Html(UI_HTML) }))
-        .route("/emblem.png", get(serve_emblem))
-        .route("/api/state", get(handle_api_state))
-        .route("/api/check", post(handle_api_check))
-        .route("/api/run", post(handle_api_run))
-        .route("/api/launch", post(handle_api_launch))
-        .route("/api/quit", post(handle_api_quit))
-        .with_state(Arc::clone(&shared));
-
-    let listener = match TcpListener::bind("127.0.0.1:0").await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("Failed to bind updater UI: {e}");
-            return 1;
-        }
+    let opts = RunOptions {
+        install_core: !cli.prereqs_only,
+        install_prereqs: true,
+        install_tor_cve: !cli.skip_tor,
+        register_shortcuts: !cli.prereqs_only,
+        feed_url: feed_url.to_string(),
+        launch_after: !cli.no_launch,
     };
-    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    let url = format!("http://127.0.0.1:{port}/");
-    open_standalone_ui_window(&url);
-
-    let _ = axum::serve(listener, app).await;
-    0
-}
-
-async fn serve_emblem() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "image/png")],
-        EMBLEM_PNG,
-    )
-}
-
-async fn handle_api_state(State(shared): State<Arc<SharedState>>) -> Json<AppUiState> {
-    Json(shared.ui_state.lock().unwrap().clone())
-}
-
-#[derive(Deserialize, Default)]
-struct CheckReq {
-    #[serde(default)]
-    feed_url: String,
-}
-
-async fn handle_api_check(
-    State(shared): State<Arc<SharedState>>,
-    Json(req): Json<CheckReq>,
-) -> Json<AppUiState> {
-    let feed = if req.feed_url.trim().is_empty() {
-        None
-    } else {
-        Some(req.feed_url.trim())
-    };
-    probe_environment(&shared, feed).await;
-    Json(shared.ui_state.lock().unwrap().clone())
-}
-
-async fn handle_api_run(
-    State(shared): State<Arc<SharedState>>,
-    Json(opts): Json<RunOptions>,
-) -> Json<serde_json::Value> {
-    if shared.ui_state.lock().unwrap().running {
-        return Json(serde_json::json!({ "ok": false, "error": "Already running" }));
+    if cli.reinstall_keep_data || cli.reinstall_fresh {
+        return match run_reinstall_pipeline(shared, cli.reinstall_fresh, opts).await {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("[REINSTALL ERROR] {e}");
+                1
+            }
+        };
     }
-    let sh = Arc::clone(&shared);
-    tokio::spawn(async move {
-        let _ = run_unified_pipeline(sh, opts).await;
-    });
-    Json(serde_json::json!({ "ok": true }))
-}
-
-async fn handle_api_launch(State(shared): State<Arc<SharedState>>) -> Json<serde_json::Value> {
-    launch_installed_corset(&shared.install_dir, shared.port);
-    Json(serde_json::json!({ "ok": true }))
-}
-
-async fn handle_api_quit() -> Json<serde_json::Value> {
-    tokio::spawn(async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        std::process::exit(0);
-    });
-    Json(serde_json::json!({ "ok": true }))
+    match run_unified_pipeline(shared, opts).await {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("[UPDATER ERROR] {e}");
+            1
+        }
+    }
 }
 
 pub fn parse_ollama_version(out: &str) -> String {
@@ -487,7 +487,7 @@ pub fn parse_ollama_list_models(out: &str) -> Vec<String> {
     models
 }
 
-async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str>) {
+pub(crate) async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str>) {
     let feed = override_feed
         .map(|s| s.to_string())
         .unwrap_or_else(|| shared.ui_state.lock().unwrap().feed_url.clone());
@@ -803,9 +803,12 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
             InstallMode::UpToDate => "Core is up to date; click to verify prereqs or repair".into(),
         };
     }
+    drop(st);
+    shared.probe_done.store(true, AtomicOrdering::Release);
+    shared.request_repaint();
 }
 
-async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Result<(), String> {
+pub(crate) async fn run_unified_pipeline(shared: Arc<SharedState>, opts: RunOptions) -> Result<(), String> {
     {
         let mut st = shared.ui_state.lock().unwrap();
         st.running = true;
@@ -1369,7 +1372,7 @@ async fn trigger_local_ui_reload(port: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn launch_installed_corset(install_dir: &Path, port: u16) {
+pub(crate) fn launch_installed_corset(install_dir: &Path, port: u16) {
     let app_url = format!("http://127.0.0.1:{port}/?view=agent&onboarding=1");
     let win_exe = install_dir.join("stalwart-window.exe");
     if win_exe.is_file() {
@@ -1392,36 +1395,250 @@ fn launch_installed_corset(install_dir: &Path, port: u16) {
             .spawn();
         return;
     }
-    open_standalone_ui_window(&app_url);
-}
-
-fn open_standalone_ui_window(url: &str) {
     #[cfg(windows)]
     {
-        for exe in [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        ] {
-            if Path::new(exe).is_file() {
-                let mut cmd = Command::new(exe);
-                cmd.args([
-                    &format!("--app={url}"),
-                    "--window-size=900,720",
-                    "--disable-features=msEdgeSidebarV2",
-                ]);
-                if cmd.spawn().is_ok() {
-                    return;
-                }
-            }
-        }
         let mut fallback = Command::new("cmd.exe");
-        fallback.args(["/C", "start", "", url]);
+        fallback.args(["/C", "start", "", &app_url]);
         configure_hidden_std(&mut fallback);
         let _ = fallback.spawn();
     }
+}
+
+pub(crate) fn clean_install_dir(
+    install_dir: &Path,
+    wipe_user_data: bool,
+    self_exe: Option<&Path>,
+) -> Result<(usize, usize), String> {
+    if !install_dir.exists() {
+        return Ok((0, 0));
+    }
+    let self_norm = self_exe.map(|p| {
+        fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .to_ascii_lowercase()
+    });
+    let is_self = |path: &Path| -> bool {
+        let Some(ref me) = self_norm else {
+            return false;
+        };
+        let cand = fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        &cand == me
+    };
+
+    let mut files_removed = 0usize;
+    let mut dirs_removed = 0usize;
+
+    // Always clear updater metadata & staging caches so a fresh/clean state is reflected accurately.
+    let updater_dir = install_dir.join("state").join("updater");
+    if updater_dir.is_dir() {
+        for f in ["installed.json", "self-update.txt", "self-update-done.txt", "releases.json"] {
+            let p = updater_dir.join(f);
+            if p.is_file() && fs::remove_file(&p).is_ok() {
+                files_removed += 1;
+            }
+        }
+        for sub in ["staging", "downloads", "update-helper"] {
+            let d = updater_dir.join(sub);
+            if d.is_dir() && fs::remove_dir_all(&d).is_ok() {
+                dirs_removed += 1;
+            }
+        }
+    }
+
+    let entries = fs::read_dir(install_dir)
+        .map_err(|e| format!("Failed reading {}: {e}", install_dir.display()))?;
+    for ent in entries.flatten() {
+        let path = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if !wipe_user_data && (name.eq_ignore_ascii_case("state") || name.eq_ignore_ascii_case("backups")) {
+            continue;
+        }
+        if is_self(&path) {
+            continue;
+        }
+        if path.is_dir() {
+            match fs::remove_dir_all(&path) {
+                Ok(()) => dirs_removed += 1,
+                Err(e) => return Err(format!("Failed removing {}: {e}", path.display())),
+            }
+        } else {
+            match fs::remove_file(&path) {
+                Ok(()) => files_removed += 1,
+                Err(e) => return Err(format!("Failed removing {}: {e}", path.display())),
+            }
+        }
+    }
+
+    if wipe_user_data {
+        let empty = fs::read_dir(install_dir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if empty && fs::remove_dir(install_dir).is_ok() {
+            dirs_removed += 1;
+        }
+    }
+
+    Ok((files_removed, dirs_removed))
+}
+
+async fn stop_and_remove_windows_integration(install_dir: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
-    let _ = url;
+    {
+        let _ = install_dir;
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let dir_esc = install_dir.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            r#"$ErrorActionPreference='SilentlyContinue';
+$dir = '{dir_esc}';
+Stop-ScheduledTask -TaskName 'FalconTechnixStalwartCorset';
+Unregister-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -Confirm:$false;
+Stop-Process -Name 'stalwart-rust-server','stalwart-server','stalwart-window' -Force;
+Get-Process -Name 'tor' | Where-Object {{ $_.Path -and $_.Path.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force;
+Start-Sleep -Milliseconds 350;
+$desktop = [Environment]::GetFolderPath('Desktop');
+$startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs';
+$startupDir = Join-Path $startMenu 'Startup';
+foreach ($lnk in @(
+  (Join-Path $desktop 'Stalwart Corset.lnk'),
+  (Join-Path $startMenu 'Stalwart Corset.lnk'),
+  (Join-Path $startMenu 'Stalwart Corset Updater.lnk'),
+  (Join-Path $startupDir 'Stalwart Corset Background.lnk')
+)) {{
+  if (Test-Path $lnk) {{ Remove-Item $lnk -Force }}
+}}
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'FalconTechnixStalwartService' -ErrorAction SilentlyContinue;
+Write-Output 'CLEAN_STOP_OK';"#
+        );
+        let (ok, out) = run_hidden_command(
+            "powershell.exe",
+            &["-NoProfile", "-Command", &ps],
+            None,
+            Duration::from_secs(20),
+        )
+        .await
+        .map_err(|e| format!("Failed cleaning Windows shortcuts/task: {e}"))?;
+        if !ok && !out.contains("CLEAN_STOP_OK") {
+            return Err(out);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn run_uninstall(
+    shared: Arc<SharedState>,
+    mode: UninstallMode,
+    feed_override: Option<String>,
+    keep_running_flag: bool,
+) -> Result<(), String> {
+    let wipe = mode == UninstallMode::WipeAll;
+    {
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = true;
+        st.done_ok = false;
+        st.pct = 12;
+        st.mode_label = if wipe {
+            "WIPING INSTALL".into()
+        } else {
+            "UNINSTALLING".into()
+        };
+        st.stage_message = if wipe {
+            "Stopping services and wiping install + state/..."
+        } else {
+            "Stopping services and removing binaries (preserving state/)..."
+        }
+        .into();
+    }
+    shared.request_repaint();
+
+    shared.log(if wipe {
+        "Starting full clean uninstall (binaries + shortcuts + state/ + backups/)..."
+    } else {
+        "Starting uninstall (removing binaries + shortcuts; keeping state/ and backups/)..."
+    });
+
+    stop_and_remove_windows_integration(&shared.install_dir).await?;
+    shared.log("Stopped running Stalwart processes and removed tasks/shortcuts.");
+    {
+        shared.ui_state.lock().unwrap().pct = 45;
+    }
+    shared.request_repaint();
+
+    let self_exe = std::env::current_exe().ok();
+    let dir_clone = shared.install_dir.clone();
+    let (files_rm, dirs_rm) = tokio::task::spawn_blocking(move || {
+        clean_install_dir(&dir_clone, wipe, self_exe.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Uninstall worker join error: {e}"))??;
+
+    shared.log(format!(
+        "Cleaned install directory ({files_rm} files, {dirs_rm} folders removed{}).",
+        if wipe { ", user data wiped" } else { ", state/ preserved" }
+    ));
+
+    if !keep_running_flag {
+        probe_environment(&shared, feed_override.as_deref()).await;
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = false;
+        st.done_ok = false;
+        st.pct = 100;
+        st.mode_label = "UNINSTALLED".into();
+        st.stage_message = if wipe {
+            "Stalwart Corset uninstalled completely (all data wiped).".into()
+        } else {
+            "Stalwart Corset uninstalled cleanly (state/ and backups/ preserved).".into()
+        };
+        drop(st);
+        shared.request_repaint();
+    } else {
+        shared.ui_state.lock().unwrap().pct = 15;
+        shared.request_repaint();
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn run_reinstall_pipeline(
+    shared: Arc<SharedState>,
+    wipe_user_data: bool,
+    opts: RunOptions,
+) -> Result<(), String> {
+    let mode = if wipe_user_data {
+        UninstallMode::WipeAll
+    } else {
+        UninstallMode::KeepData
+    };
+    run_uninstall(Arc::clone(&shared), mode, Some(opts.feed_url.clone()), true).await?;
+    let res = run_unified_pipeline(Arc::clone(&shared), opts.clone()).await;
+    if res.is_ok() {
+        let feed_opt = if opts.feed_url.trim().is_empty() {
+            None
+        } else {
+            Some(opts.feed_url.as_str())
+        };
+        probe_environment(&shared, feed_opt).await;
+        let mut st = shared.ui_state.lock().unwrap();
+        st.done_ok = true;
+        st.pct = 100;
+        st.mode_label = "COMPLETE".into();
+        st.stage_message = "Reinstall complete; Stalwart Corset is running.".into();
+        drop(st);
+        shared.request_repaint();
+    } else if let Err(ref e) = res {
+        let mut st = shared.ui_state.lock().unwrap();
+        st.running = false;
+        st.stage_message = format!("Reinstall failed: {e}");
+        drop(st);
+        shared.request_repaint();
+    }
+    res
 }
 
 #[cfg(test)]
@@ -1475,5 +1692,51 @@ mod tests {
         let mods = parse_ollama_list_models(list_out);
         assert_eq!(mods.len(), 2);
         assert_eq!(mods[0], "hf.co/TrevorJS/gemma-4-12B:Q4_K_M");
+    }
+
+    #[test]
+    fn clean_install_dir_keep_data_preserves_state_and_backups() {
+        let root = std::env::temp_dir().join(format!("st_uninst_keep_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("corset-ui")).unwrap();
+        fs::create_dir_all(root.join("state").join("corset")).unwrap();
+        fs::create_dir_all(root.join("state").join("updater").join("staging")).unwrap();
+        fs::create_dir_all(root.join("backups").join("pre-1")).unwrap();
+        fs::write(root.join("stalwart-rust-server.exe"), b"exe").unwrap();
+        fs::write(root.join("corset-ui").join("index.html"), b"ui").unwrap();
+        fs::write(root.join("state").join("corset").join("state.json"), b"{\"keep\":true}").unwrap();
+        fs::write(root.join("state").join("updater").join("installed.json"), b"{\"v\":\"2.5.7\"}").unwrap();
+        fs::write(root.join("backups").join("pre-1").join("old.exe"), b"bak").unwrap();
+
+        let (f_rm, d_rm) = clean_install_dir(&root, false, None).unwrap();
+        assert!(f_rm >= 2);
+        assert!(d_rm >= 2);
+        assert!(!root.join("stalwart-rust-server.exe").exists());
+        assert!(!root.join("corset-ui").exists());
+        assert!(!root.join("state").join("updater").join("installed.json").exists());
+        assert!(!root.join("state").join("updater").join("staging").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("state").join("corset").join("state.json")).unwrap(),
+            "{\"keep\":true}"
+        );
+        assert!(root.join("backups").join("pre-1").join("old.exe").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clean_install_dir_wipe_all_removes_state_and_backups() {
+        let root = std::env::temp_dir().join(format!("st_uninst_wipe_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("state").join("corset")).unwrap();
+        fs::create_dir_all(root.join("backups").join("pre-1")).unwrap();
+        fs::write(root.join("stalwart-rust-server.exe"), b"exe").unwrap();
+        fs::write(root.join("state").join("corset").join("state.json"), b"{\"wipe\":true}").unwrap();
+        fs::write(root.join("backups").join("pre-1").join("old.exe"), b"bak").unwrap();
+
+        let (f_rm, d_rm) = clean_install_dir(&root, true, None).unwrap();
+        assert!(f_rm >= 1);
+        assert!(d_rm >= 2);
+        assert!(!root.exists());
     }
 }

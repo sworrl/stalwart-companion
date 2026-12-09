@@ -173,7 +173,7 @@ function Invoke-CorsetInstall {
     $updDir = Join-Path $InstallDir "state\updater"
     New-Item -ItemType Directory -Force -Path $updDir | Out-Null
     $updJson = @{
-      current_version = "2.5.6"
+      current_version = "2.5.7"
       channel = "stable"
       feed_url = "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json"
       auto_check = $true

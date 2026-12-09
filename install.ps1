@@ -19,7 +19,7 @@ $RepoSlug = "sworrl/stalwart-companion"
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\FalconTechnix\Stalwart"
 $TempRoot = Join-Path $env:TEMP ("StalwartCorsetSetup-" + $PID)
 $FeedLatestUrl = "https://github.com/$RepoSlug/releases/latest/download/releases.json"
-$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.6/Stalwart-Corset-v2.5.6-win64.zip"
+$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.7/Stalwart-Corset-v2.5.7-win64.zip"
 
 function Find-PwshExe {
   $cmd = Get-Command pwsh -ErrorAction SilentlyContinue
@@ -252,7 +252,7 @@ function Get-InstalledEnvironment {
 function Invoke-AnimatedDownload {
   param([string]$Url, [string]$OutFile, [string]$Label)
   $req = [System.Net.HttpWebRequest]::Create($Url)
-  $req.UserAgent = "StalwartCorsetInstaller/2.5.6"
+  $req.UserAgent = "StalwartCorsetInstaller/2.5.7"
   $req.AllowAutoRedirect = $true
   $req.Timeout = 30000
   $resp = $req.GetResponse()
@@ -316,7 +316,7 @@ try {
   if ($Version -eq "latest") {
     $gh = $null
     try {
-      $gh = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
+      $gh = Invoke-RestMethod -Uri "https://api.github.com/repos/$RepoSlug/releases/latest" -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.7" } -TimeoutSec 15
     } catch { $gh = $null }
 
     if ($gh -and $gh.tag_name) {
@@ -324,7 +324,7 @@ try {
       $TargetVer = $tag.TrimStart('v','V')
       $verFeedUrl = "https://github.com/$RepoSlug/releases/download/$tag/releases.json"
       try {
-        $Manifest = Invoke-RestMethod -Uri $verFeedUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
+        $Manifest = Invoke-RestMethod -Uri $verFeedUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.7" } -TimeoutSec 15
       } catch { $Manifest = $null }
 
       if ($Manifest -and $Manifest.assets) {
@@ -340,7 +340,7 @@ try {
         if ($zA) { $ZipUrl = $zA.browser_download_url; if ($zA.digest) { $ZipSha = ([string]$zA.digest).Replace("sha256:","") } }
       }
     } else {
-      $Manifest = Invoke-RestMethod -Uri $FeedLatestUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.6" } -TimeoutSec 15
+      $Manifest = Invoke-RestMethod -Uri $FeedLatestUrl -Headers @{ "User-Agent" = "StalwartCorsetInstaller/2.5.7" } -TimeoutSec 15
       if ($Manifest) {
         $TargetVer = [string]$Manifest.version
         $uA = $Manifest.assets | Where-Object { $_.name -eq "Stalwart-Corset-Updater.exe" } | Select-Object -First 1
@@ -357,7 +357,7 @@ try {
   }
 } catch {}
 
-if (-not $TargetVer) { $TargetVer = "2.5.6" }
+if (-not $TargetVer) { $TargetVer = "2.5.7" }
 if (-not $ZipUrl) { $ZipUrl = $FallbackZipUrl }
 
 # Determine mode & print rich detected inventory table
