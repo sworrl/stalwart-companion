@@ -10,12 +10,12 @@ use clap::Parser;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use stalwart_core::{
-    compare_versions, configure_hidden_std, copy_dir_recursive, detect_gpu_tier,
-    detect_installed_version, detect_ollama_path, fetch_latest_manifest, gather_setup_status,
-    maybe_run_apply_update, parse_sha256sums_for_asset, pick_preferred_asset,
-    recommend_models_for_vram, run_hidden_command, run_setup, verify_staged_asset, CveDatabase,
-    OllamaClient, PrivacyManager, ReleaseManifestInfo, SetupLiveProgress, UpdaterSettings,
-    DEFAULT_OLLAMA_URL, DEFAULT_UPDATE_FEED_URL, STALWART_VERSION,
+    check_env_configured, compare_versions, configure_hidden_std, copy_dir_recursive,
+    detect_gpu_tier, detect_installed_version, detect_ollama_path, detect_webview2,
+    fetch_latest_manifest, gather_setup_status, maybe_run_apply_update, parse_sha256sums_for_asset,
+    pick_preferred_asset, recommend_models_for_vram, run_hidden_command, run_setup,
+    verify_staged_asset, CveDatabase, OllamaClient, PrivacyManager, ReleaseManifestInfo,
+    SetupLiveProgress, UpdaterSettings, DEFAULT_OLLAMA_URL, DEFAULT_UPDATE_FEED_URL,
 };
 use std::cmp::Ordering;
 use std::fs;
@@ -142,6 +142,15 @@ impl Default for RunOptions {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct ComponentInventoryItem {
+    id: String,
+    name: String,
+    status: String,
+    version: String,
+    detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct AppUiState {
     mode: InstallMode,
     mode_label: String,
@@ -155,7 +164,13 @@ struct AppUiState {
     fast_model: String,
     heavy_model: String,
     ollama_installed: bool,
+    ollama_version: String,
+    installed_models: Vec<String>,
     tor_installed: bool,
+    tor_version: String,
+    cve_count: usize,
+    state_preserved: bool,
+    components: Vec<ComponentInventoryItem>,
     running: bool,
     done_ok: bool,
     pct: u8,
@@ -278,7 +293,13 @@ async fn async_main(cli: Cli) -> i32 {
             fast_model: String::new(),
             heavy_model: String::new(),
             ollama_installed: false,
+            ollama_version: String::new(),
+            installed_models: Vec::new(),
             tor_installed: false,
+            tor_version: String::new(),
+            cve_count: 0,
+            state_preserved: false,
+            components: Vec::new(),
             running: false,
             done_ok: false,
             pct: 0,
@@ -402,6 +423,53 @@ async fn handle_api_quit() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true }))
 }
 
+pub fn parse_ollama_version(out: &str) -> String {
+    for line in out.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(pos) = lower.find("version is") {
+            let tail = line[pos + 10..].trim().trim_matches('.');
+            if let Some(tok) = tail.split_whitespace().next() {
+                if !tok.is_empty() {
+                    return tok.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_tor_version(out: &str) -> String {
+    for line in out.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(pos) = lower.find("tor version") {
+            let tail = line[pos + 11..].trim().trim_matches('.');
+            if let Some(tok) = tail.split_whitespace().next() {
+                let clean = tok.trim_end_matches('.');
+                if !clean.is_empty() {
+                    return clean.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_ollama_list_models(out: &str) -> Vec<String> {
+    let mut models = Vec::new();
+    for (idx, line) in out.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || (idx == 0 && trimmed.to_ascii_uppercase().starts_with("NAME")) {
+            continue;
+        }
+        if let Some(name) = trimmed.split_whitespace().next() {
+            if !name.is_empty() {
+                models.push(name.to_string());
+            }
+        }
+    }
+    models
+}
+
 async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str>) {
     let feed = override_feed
         .map(|s| s.to_string())
@@ -410,22 +478,99 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
     let installed_ver = detect_installed_version(&shared.install_dir);
     let (gpu_name, gpu_vram_gb) = detect_gpu_tier().await;
     let rec = recommend_models_for_vram(gpu_vram_gb);
-    let ollama_installed = detect_ollama_path().is_some();
+    let ollama_path_opt = detect_ollama_path();
+    let ollama_installed = ollama_path_opt.is_some();
+    let webview2_ready = detect_webview2().await;
+    let win_exe_present = shared.install_dir.join("stalwart-window.exe").is_file();
+
+    let mut ollama_version = String::new();
+    if let Some(ol_bin) = &ollama_path_opt {
+        if let Ok((true, out)) = run_hidden_command(
+            &ol_bin.to_string_lossy(),
+            &["--version"],
+            None,
+            Duration::from_secs(2),
+        )
+        .await
+        {
+            ollama_version = parse_ollama_version(&out);
+        }
+    }
 
     let ollama = OllamaClient::new(DEFAULT_OLLAMA_URL).ok();
     let cve_db = CveDatabase::new(&shared.install_dir);
     let privacy = PrivacyManager::new(&shared.install_dir);
-    let tor_installed = if let Some(ol) = &ollama {
+
+    let (tor_installed, mut installed_models, cve_count) = if let Some(ol) = &ollama {
         let live = SetupLiveProgress::default();
         let st = gather_setup_status(ol, &cve_db, Some(&privacy), &live, "rust", "Native Rust Engine")
             .await;
-        st.components
+        let tor_ok = st
+            .components
             .iter()
             .find(|c| c.id == "tor")
             .map(|c| c.status != "missing")
-            .unwrap_or(false)
+            .unwrap_or(false);
+        (tor_ok, st.installed_models, st.cve_db_count)
     } else {
-        false
+        (false, Vec::new(), cve_db.stats().total_cves)
+    };
+
+    if installed_models.is_empty() {
+        if let Some(ol_bin) = &ollama_path_opt {
+            if let Ok((true, out)) = run_hidden_command(
+                &ol_bin.to_string_lossy(),
+                &["list"],
+                None,
+                Duration::from_secs(2),
+            )
+            .await
+            {
+                installed_models = parse_ollama_list_models(&out);
+            }
+        }
+    }
+
+    let tor_exe_cand = shared.install_dir.join("tor").join("tor.exe");
+    let tor_bin_str = if tor_exe_cand.is_file() {
+        Some(tor_exe_cand.to_string_lossy().into_owned())
+    } else if tor_installed {
+        Some("tor".to_string())
+    } else {
+        None
+    };
+    let mut tor_version = String::new();
+    if let Some(tb) = tor_bin_str {
+        if let Ok((true, out)) =
+            run_hidden_command(&tb, &["--version"], None, Duration::from_secs(2)).await
+        {
+            tor_version = parse_tor_version(&out);
+        }
+    }
+
+    let state_json = shared.install_dir.join("state").join("corset").join("state.json");
+    let state_size_kb = fs::metadata(&state_json).map(|m| m.len() / 1024).unwrap_or(0);
+    let state_preserved =
+        installed_ver.is_some() || state_json.is_file() || shared.install_dir.join("state").is_dir();
+
+    let server_mb = fs::metadata(shared.install_dir.join("stalwart-rust-server.exe"))
+        .map(|m| (m.len() as f64) / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
+
+    let task_state = match run_hidden_command(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-Command",
+            "(Get-ScheduledTask -TaskName 'FalconTechnixStalwartCorset' -ErrorAction SilentlyContinue).State",
+        ],
+        None,
+        Duration::from_secs(2),
+    )
+    .await
+    {
+        Ok((true, s)) => s.trim().to_string(),
+        _ => String::new(),
     };
 
     let manifest_res = fetch_latest_manifest(&feed).await;
@@ -444,6 +589,146 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
     };
 
     let mode = determine_install_mode(installed_ver.as_deref(), latest_ver.as_deref());
+    let core_status = match mode {
+        InstallMode::FreshInstall => "missing",
+        InstallMode::UpdateAvailable => "update",
+        InstallMode::UpToDate => "installed",
+    };
+    let core_ver_label = match (&installed_ver, &latest_ver) {
+        (Some(cur), Some(lat)) if cur == "installed" => format!("Existing -> v{lat}"),
+        (Some(cur), Some(lat)) if mode == InstallMode::UpdateAvailable => {
+            format!("v{cur} -> v{lat}")
+        }
+        (Some(cur), _) if cur == "installed" => "Existing install".to_string(),
+        (Some(cur), _) => format!("v{cur}"),
+        (None, Some(lat)) => format!("Not installed (v{lat} available)"),
+        (None, None) => "Not installed".to_string(),
+    };
+
+    let env_ok = check_env_configured();
+    let models_summary = if installed_models.is_empty() {
+        format!("0 pulled (target: {})", rec.fast_model)
+    } else {
+        let preview = installed_models
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if installed_models.len() > 2 {
+            format!("{} models ({preview}, ...)", installed_models.len())
+        } else {
+            format!("{} models ({preview})", installed_models.len())
+        }
+    };
+
+    let components = vec![
+        ComponentInventoryItem {
+            id: "core".into(),
+            name: "Stalwart Corset Core".into(),
+            status: core_status.into(),
+            version: core_ver_label,
+            detail: if server_mb > 0.0 {
+                format!("stalwart-rust-server.exe ({server_mb:.1} MB)")
+            } else {
+                "Will download & verify via SHA-256".into()
+            },
+        },
+        ComponentInventoryItem {
+            id: "desktop".into(),
+            name: "Desktop Shell & WebView2".into(),
+            status: if win_exe_present && webview2_ready {
+                "installed"
+            } else {
+                "missing"
+            }
+            .into(),
+            version: if win_exe_present {
+                if webview2_ready {
+                    "stalwart-window + WebView2"
+                } else {
+                    "stalwart-window (WebView2 missing)"
+                }
+            } else if webview2_ready {
+                "WebView2 Ready"
+            } else {
+                "Missing"
+            }
+            .into(),
+            detail: if task_state.is_empty() {
+                "No scheduled task registered yet".into()
+            } else {
+                format!("Scheduled task: {task_state}")
+            },
+        },
+        ComponentInventoryItem {
+            id: "gpu".into(),
+            name: "GPU & Model Tier".into(),
+            status: if gpu_vram_gb >= 1.0 { "ready" } else { "fallback" }.into(),
+            version: format!("{gpu_name} ({gpu_vram_gb:.1} GB)"),
+            detail: format!("Tier: {}", rec.tier),
+        },
+        ComponentInventoryItem {
+            id: "ollama".into(),
+            name: "Ollama Runtime".into(),
+            status: if ollama_installed { "installed" } else { "missing" }.into(),
+            version: if !ollama_version.is_empty() {
+                format!("v{ollama_version}")
+            } else if ollama_installed {
+                "Installed".into()
+            } else {
+                "Not installed".into()
+            },
+            detail: format!(
+                "{} | 16K ctx {}",
+                models_summary,
+                if env_ok { "configured" } else { "pending" }
+            ),
+        },
+        ComponentInventoryItem {
+            id: "tor".into(),
+            name: "Tor Expert Bundle".into(),
+            status: if tor_installed || !tor_version.is_empty() {
+                "installed"
+            } else {
+                "missing"
+            }
+            .into(),
+            version: if !tor_version.is_empty() {
+                format!("v{tor_version}")
+            } else if tor_installed {
+                "Installed".into()
+            } else {
+                "Not installed".into()
+            },
+            detail: "SOCKS5h 127.0.0.1:9050 remote DNS".into(),
+        },
+        ComponentInventoryItem {
+            id: "cve".into(),
+            name: "Local CVE + KEV DB".into(),
+            status: if cve_count > 0 { "installed" } else { "missing" }.into(),
+            version: if cve_count > 0 {
+                format!("{cve_count} CVEs")
+            } else {
+                "0 CVEs".into()
+            },
+            detail: "Offline CISA KEV + NVD + CIRCL + OSV index".into(),
+        },
+        ComponentInventoryItem {
+            id: "state".into(),
+            name: "User Data & Profile".into(),
+            status: if state_preserved { "preserved" } else { "new" }.into(),
+            version: if state_json.is_file() {
+                format!("{state_size_kb} KB state.json")
+            } else if state_preserved {
+                "state/ preserved".into()
+            } else {
+                "Clean setup".into()
+            },
+            detail: "Never overwritten; pre-update backups saved in backups/".into(),
+        },
+    ];
+
     let mut st = shared.ui_state.lock().unwrap();
     st.feed_url = feed;
     st.installed_version = installed_ver;
@@ -456,12 +741,18 @@ async fn probe_environment(shared: &Arc<SharedState>, override_feed: Option<&str
     st.fast_model = rec.fast_model;
     st.heavy_model = rec.heavy_model;
     st.ollama_installed = ollama_installed;
-    st.tor_installed = tor_installed;
+    st.ollama_version = ollama_version;
+    st.installed_models = installed_models;
+    st.tor_installed = tor_installed || !tor_version.is_empty();
+    st.tor_version = tor_version;
+    st.cve_count = cve_count;
+    st.state_preserved = state_preserved;
+    st.components = components;
     if !st.running {
         st.stage_message = match mode {
             InstallMode::FreshInstall => "Ready for fresh installation".into(),
             InstallMode::UpdateAvailable => format!(
-                "Update v{} ready to download and verify",
+                "Update v{} ready to download and verify (existing state/ preserved)",
                 st.latest_version.as_deref().unwrap_or("")
             ),
             InstallMode::UpToDate => "Core is up to date; click to verify prereqs or repair".into(),
@@ -1058,6 +1349,15 @@ mod tests {
             cli.feed_url.as_deref(),
             Some("https://example.test/releases.json")
         );
-        let _ = STALWART_VERSION;
+    }
+
+    #[test]
+    fn parse_prereq_versions_and_models() {
+        assert_eq!(parse_ollama_version("ollama version is 0.6.8\n"), "0.6.8");
+        assert_eq!(parse_tor_version("Tor version 0.4.8.13.\n"), "0.4.8.13");
+        let list_out = "NAME                                  ID              SIZE      MODIFIED\nhf.co/TrevorJS/gemma-4-12B:Q4_K_M     abc123          7.4 GB    2 days ago\nhf.co/bartowski/Qwen3.8-27B:Q4_K_M    def456          16.8 GB   2 days ago\n";
+        let mods = parse_ollama_list_models(list_out);
+        assert_eq!(mods.len(), 2);
+        assert_eq!(mods[0], "hf.co/TrevorJS/gemma-4-12B:Q4_K_M");
     }
 }

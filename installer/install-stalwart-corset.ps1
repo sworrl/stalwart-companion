@@ -43,14 +43,41 @@ function Invoke-CorsetInstall {
   )
 
   if ($ProgressRef) { $ProgressRef.step = 0; $ProgressRef.pct = 15; $ProgressRef.message = "Deploying Rust server, UI & combined emblem..." }
-  $RustSrc = Find-RustSource
+  $RustSrc = @(
+    (Join-Path $RepoRoot "stalwart-rust-server.exe"),
+    (Join-Path $env:LOCALAPPDATA "stalwart-rust-target\release\stalwart-server.exe"),
+    (Join-Path $RepoRoot "stalwart-rust\target\release\stalwart-server.exe"),
+    (Join-Path $InstallDir "stalwart-rust-server.exe")
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
   if (-not $RustSrc) { throw "stalwart-server.exe release binary not found." }
 
   $RustDst = Join-Path $InstallDir "stalwart-rust-server.exe"
-  Stop-Process -Name "stalwart-rust-server","stalwart-corset" -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 350
+  Stop-ScheduledTask -TaskName "FalconTechnixStalwartCorset" -ErrorAction SilentlyContinue
+  Stop-Process -Name "stalwart-rust-server","stalwart-server","stalwart-corset" -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 400
+
+  # Snapshot backup before upgrading an existing install (never overwrite state/)
+  $UiDstCheck = Join-Path $InstallDir "corset-ui"
+  if ((Test-Path $RustDst) -or (Test-Path $UiDstCheck)) {
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $bakDir = Join-Path $InstallDir "backups\pre-update-$stamp"
+    New-Item -ItemType Directory -Force -Path $bakDir | Out-Null
+    if (Test-Path $RustDst) { Copy-Item $RustDst (Join-Path $bakDir "stalwart-rust-server.exe") -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $UiDstCheck) { Copy-Item $UiDstCheck (Join-Path $bakDir "corset-ui") -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+
   if ($RustSrc -ne $RustDst) {
     Copy-Item $RustSrc $RustDst -Force
+  }
+
+  $UpdaterSrc = @(
+    (Join-Path $RepoRoot "Stalwart-Corset-Updater.exe"),
+    (Join-Path $env:LOCALAPPDATA "stalwart-rust-target\release\stalwart-updater.exe"),
+    (Join-Path $InstallDir "Stalwart-Corset-Updater.exe")
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+  $UpdaterDst = Join-Path $InstallDir "Stalwart-Corset-Updater.exe"
+  if ($UpdaterSrc -and $UpdaterSrc -ne $UpdaterDst) {
+    try { Copy-Item $UpdaterSrc $UpdaterDst -Force } catch {}
   }
 
   foreach ($asset in @("stalwart-window.exe", "corset-v2.ico", "stalwart-v2.ico", "stalwart-corset.ico", "corset.ico", "stalwart.ico", "WebView2Loader.dll", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")) {
@@ -60,7 +87,7 @@ function Invoke-CorsetInstall {
       (Join-Path $InstallDir $asset)
     ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($cand -and $cand -ne (Join-Path $InstallDir $asset)) {
-      Copy-Item $cand $InstallDir -Force
+      try { Copy-Item $cand $InstallDir -Force } catch {}
     }
   }
 
@@ -119,8 +146,27 @@ function Invoke-CorsetInstall {
       if ($icoPath) { $lnk.IconLocation = "$icoPath,0" }
       $lnk.Save()
     }
+    if ((Test-Path $startMenu) -and (Test-Path (Join-Path $InstallDir "Stalwart-Corset-Updater.exe"))) {
+      $ulnk = $wsh.CreateShortcut((Join-Path $startMenu "Stalwart Corset Updater.lnk"))
+      $ulnk.TargetPath = (Join-Path $InstallDir "Stalwart-Corset-Updater.exe")
+      $ulnk.WorkingDirectory = $InstallDir
+      if ($icoPath) { $ulnk.IconLocation = "$icoPath,0" }
+      $ulnk.Save()
+    }
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShellRefresh { [DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2); }' -ErrorAction SilentlyContinue
     [ShellRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+  } catch {}
+
+  try {
+    $updDir = Join-Path $InstallDir "state\updater"
+    New-Item -ItemType Directory -Force -Path $updDir | Out-Null
+    $updJson = @{
+      current_version = "2.5.4"
+      channel = "stable"
+      feed_url = "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json"
+      auto_check = $true
+    } | ConvertTo-Json -Depth 3
+    [System.IO.File]::WriteAllText((Join-Path $updDir "installed.json"), $updJson, (New-Object System.Text.UTF8Encoding($false)))
   } catch {}
 
   if (-not $NoLaunch) {
@@ -215,10 +261,17 @@ try {
       $rs.Open()
       $psBg.Runspace = $rs
       $psBg.AddScript({
-        param($fnDef, $installTor, $pullModels, $st, $RepoRoot, $InstallDir, $Port, $NoLaunch)
-        Invoke-Expression $fnDef
-        Invoke-CorsetInstall -InstallTor $installTor -PullModels $pullModels -ProgressRef $st
-      }).AddArgument(${function:Invoke-CorsetInstall}.Ast.Extent.Text).AddArgument([bool]$body.install_tor).AddArgument([bool]$body.pull_models).AddArgument($status).AddArgument($RepoRoot).AddArgument($InstallDir).AddArgument($Port).AddArgument([bool]$NoLaunch) | Out-Null
+        param($fnFind, $fnDef, $installTor, $pullModels, $st, $RepoRoot, $InstallDir, $Port, $NoLaunch)
+        try {
+          Invoke-Expression $fnFind
+          Invoke-Expression $fnDef
+          Invoke-CorsetInstall -InstallTor $installTor -PullModels $pullModels -ProgressRef $st
+        } catch {
+          $st.running = $false
+          $st.done = $false
+          $st.message = "Install error: $($_.Exception.Message)"
+        }
+      }).AddArgument(${function:Find-RustSource}.Ast.Extent.Text).AddArgument(${function:Invoke-CorsetInstall}.Ast.Extent.Text).AddArgument([bool]$body.install_tor).AddArgument([bool]$body.pull_models).AddArgument($status).AddArgument($RepoRoot).AddArgument($InstallDir).AddArgument($Port).AddArgument([bool]$NoLaunch) | Out-Null
       $null = $psBg.BeginInvoke()
       $resp.ContentType = "application/json"
       $okBytes = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')

@@ -24,22 +24,22 @@
       font-family: var(--sans);
       display: grid;
       place-items: center;
-      padding: 14px;
+      padding: 12px;
     }
     .card {
-      width: min(630px, 100%);
-      padding: 24px 26px;
+      width: min(670px, 100%);
+      padding: 20px 22px;
       border-radius: 18px;
       background: var(--panel);
       border: 1px solid rgba(241, 180, 103, 0.25);
       box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 50px rgba(168, 85, 247, 0.12);
     }
     .head {
-      display: flex; align-items: center; gap: 16px;
-      margin-bottom: 14px;
+      display: flex; align-items: center; gap: 14px;
+      margin-bottom: 12px;
     }
     .emblem-wrap {
-      position: relative; width: 78px; height: 78px;
+      position: relative; width: 72px; height: 72px;
       display: grid; place-items: center; flex-shrink: 0;
     }
     .ring-outer, .ring-inner {
@@ -60,20 +60,20 @@
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes spinRev { to { transform: rotate(-360deg); } }
     .emblem {
-      width: 52px; height: 52px; border-radius: 12px;
+      width: 48px; height: 48px; border-radius: 12px;
       box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
     }
     .kicker {
-      font-family: var(--mono); font-size: 10px;
+      font-family: var(--mono); font-size: 9.5px;
       letter-spacing: 0.14em; color: var(--gold);
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
-    h1 { margin: 0; font-size: 22px; font-weight: 700; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; }
     h1 span { color: var(--gold); font-weight: 400; }
-    .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .sub { font-size: 11px; color: var(--muted); margin-top: 2px; word-break: break-all; }
     .mode-pill {
       margin-left: auto;
-      font-family: var(--mono); font-size: 10.5px;
+      font-family: var(--mono); font-size: 10px;
       padding: 4px 10px; border-radius: 999px;
       border: 1px solid rgba(241, 180, 103, 0.4);
       background: rgba(241, 180, 103, 0.1);
@@ -84,63 +84,101 @@
       background: rgba(16, 185, 129, 0.14);
       color: #86efac;
     }
-    .info-grid {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
-      margin-bottom: 12px;
+    .preserve-banner {
+      padding: 7px 10px; border-radius: 8px;
+      background: rgba(16, 185, 129, 0.09);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      color: #a7f3d0; font-size: 11.5px;
+      margin-bottom: 10px;
     }
-    .info-cell {
-      padding: 8px 10px; border-radius: 10px;
-      background: rgba(255, 255, 255, 0.035);
+    .inv-box {
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.025);
       border: 1px solid rgba(255, 255, 255, 0.09);
-      font-size: 11.5px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
     }
-    .info-label {
+    .inv-head {
       font-family: var(--mono); font-size: 9.5px;
-      letter-spacing: 0.08em; color: var(--muted);
-      margin-bottom: 3px;
+      letter-spacing: 0.09em; color: var(--gold);
+      margin-bottom: 6px;
+      display: flex; justify-content: space-between;
     }
-    .info-val { color: var(--ink); word-break: break-word; }
+    .inv-list {
+      display: grid; gap: 4px;
+    }
+    .inv-row {
+      display: grid;
+      grid-template-columns: 155px 150px 1fr auto;
+      gap: 8px; align-items: center;
+      padding: 4px 6px; border-radius: 6px;
+      background: rgba(255, 255, 255, 0.025);
+      font-size: 11px;
+    }
+    .inv-name { font-weight: 600; color: var(--ink); }
+    .inv-ver { font-family: var(--mono); font-size: 10.5px; color: #e2d9e0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inv-det { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inv-badge {
+      font-family: var(--mono); font-size: 9.5px;
+      padding: 1px 6px; border-radius: 4px; text-transform: uppercase;
+      border: 1px solid rgba(255,255,255,0.14); color: var(--muted);
+    }
+    .inv-badge.installed, .inv-badge.ready, .inv-badge.preserved {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.12);
+      color: #86efac;
+    }
+    .inv-badge.update {
+      border-color: rgba(241, 180, 103, 0.55);
+      background: rgba(241, 180, 103, 0.14);
+      color: var(--gold);
+    }
+    .inv-badge.missing, .inv-badge.fallback {
+      border-color: rgba(168, 85, 247, 0.45);
+      background: rgba(168, 85, 247, 0.1);
+      color: #d8b4fe;
+    }
     .opts {
-      display: grid; gap: 6px; margin-bottom: 12px;
+      display: grid; gap: 5px; margin-bottom: 10px;
     }
     .opt {
-      display: flex; align-items: center; gap: 10px;
-      padding: 8px 10px; border-radius: 9px;
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 9px; border-radius: 8px;
       background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      font-size: 12px; cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 11.5px; cursor: pointer;
     }
     .opt input { cursor: pointer; }
     .opt-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
     .feed-row {
-      display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
+      display: flex; gap: 8px; align-items: center; margin-bottom: 9px;
     }
     .feed-row input {
-      flex: 1; padding: 6px 9px; border-radius: 7px;
+      flex: 1; padding: 5px 8px; border-radius: 7px;
       border: 1px solid rgba(255, 255, 255, 0.14);
       background: rgba(0, 0, 0, 0.35); color: var(--ink);
-      font-family: var(--mono); font-size: 11px;
+      font-family: var(--mono); font-size: 10.5px;
     }
-    .progress-wrap { margin: 10px 0; }
+    .progress-wrap { margin: 8px 0; }
     .progress-meta {
       display: flex; justify-content: space-between;
-      font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 5px;
+      font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-bottom: 4px;
     }
     .progress-track {
-      height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+      height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
     }
     .progress-fill {
       height: 100%; width: 0%; border-radius: 999px;
       background: linear-gradient(90deg, var(--gold), var(--purple));
       transition: width 0.3s ease;
     }
-    .steps { display: grid; gap: 5px; margin: 10px 0; }
+    .steps { display: grid; gap: 4px; margin: 8px 0; }
     .step {
       display: flex; align-items: center; gap: 8px;
-      padding: 6px 10px; border-radius: 8px;
+      padding: 5px 8px; border-radius: 7px;
       background: rgba(255, 255, 255, 0.025);
       border: 1px solid transparent;
-      font-size: 11.5px; color: var(--muted);
+      font-size: 11px; color: var(--muted);
     }
     .step.is-active { color: var(--ink); border-color: rgba(241, 180, 103, 0.45); }
     .step.is-done { color: #a7f3d0; }
@@ -149,17 +187,17 @@
     .step.is-active .dot { background: var(--gold); }
     .step.is-done .dot { background: var(--green); }
     .step.is-err .dot { background: var(--red); }
-    .tag { margin-left: auto; font-family: var(--mono); font-size: 10px; }
+    .tag { margin-left: auto; font-family: var(--mono); font-size: 9.5px; }
     .log-box {
-      height: 110px; overflow: auto; padding: 8px 10px; border-radius: 8px;
+      height: 90px; overflow: auto; padding: 7px 9px; border-radius: 8px;
       background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.08);
-      font-family: var(--mono); font-size: 10.5px; line-height: 1.45; color: #d8cfd6;
-      white-space: pre-wrap; margin-bottom: 12px;
+      font-family: var(--mono); font-size: 10px; line-height: 1.4; color: #d8cfd6;
+      white-space: pre-wrap; margin-bottom: 10px;
     }
     .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
     button {
-      padding: 8px 15px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 12.5px; cursor: pointer;
+      padding: 7px 14px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 12px; cursor: pointer;
     }
     button:disabled { opacity: 0.5; cursor: default; }
     button.primary {
@@ -188,31 +226,34 @@
       <div class="mode-pill" id="modePill">PROBING</div>
     </div>
 
-    <div class="info-grid">
-      <div class="info-cell">
-        <div class="info-label">INSTALLED / LATEST RELEASE</div>
-        <div class="info-val" id="verCell">Checking...</div>
+    <div class="preserve-banner" id="preserveBanner" hidden>
+      Existing installation detected: your chats, local profile, and <code>state/</code> directory are backed up and preserved during upgrades.
+    </div>
+
+    <div class="inv-box">
+      <div class="inv-head">
+        <span>DETECTED ENVIRONMENT &amp; VERSIONS</span>
+        <span id="shaHint"></span>
       </div>
-      <div class="info-cell">
-        <div class="info-label">GPU / TIER &amp; PREREQS</div>
-        <div class="info-val" id="hwCell">Detecting GPU...</div>
+      <div class="inv-list" id="invList">
+        <div class="inv-row"><span class="inv-name">Scanning...</span><span class="inv-ver">-</span><span class="inv-det">Reading installed binaries and prerequisites</span><span class="inv-badge">WAIT</span></div>
       </div>
     </div>
 
     <div class="opts">
       <label class="opt">
         <input type="checkbox" id="optCore" checked>
-        <span>Install or Update Stalwart Corset Core &amp; UI (SHA-256 verified, preserves state/)</span>
+        <span>Install or Update Stalwart Corset Core &amp; UI (SHA-256 verified, keeps state/)</span>
         <span class="opt-meta" id="coreMeta">ZIP</span>
       </label>
       <label class="opt">
         <input type="checkbox" id="optPrereqs" checked>
-        <span>Install or Update Ollama (16K context) &amp; pull GPU-matched local AI models</span>
+        <span>Install or Update Ollama (16K context) &amp; GPU-matched local AI models</span>
         <span class="opt-meta" id="ollamaMeta">CHECK</span>
       </label>
       <label class="opt">
         <input type="checkbox" id="optTor" checked>
-        <span>Install &amp; start Tor Expert Bundle (127.0.0.1:9050) + sync CVE database</span>
+        <span>Install or verify Tor Expert Bundle (127.0.0.1:9050) + sync CVE DB</span>
         <span class="opt-meta" id="torMeta">CHECK</span>
       </label>
       <label class="opt">
@@ -224,7 +265,7 @@
 
     <div class="feed-row">
       <input id="feedInput" type="text" placeholder="Release feed URL (releases.json or local path)">
-      <button id="checkBtn" type="button">Check Feed</button>
+      <button id="checkBtn" type="button">Refresh Probe</button>
     </div>
 
     <div class="progress-wrap">
@@ -261,14 +302,21 @@
       pill.textContent = s.mode_label || 'READY';
       pill.className = 'mode-pill' + (s.mode === 'update_available' ? ' is-update' : '');
 
-      const instVer = s.installed_version ? ('v' + s.installed_version) : 'Not installed';
-      const latVer = s.latest_version ? ('v' + s.latest_version) : 'Offline / Unknown';
-      const shaHint = s.latest_sha256 ? (' · SHA256 ' + s.latest_sha256.slice(0, 12) + '..') : '';
-      document.getElementById('verCell').textContent = `Installed: ${instVer} | Latest: ${latVer}${shaHint}`;
-      document.getElementById('hwCell').textContent = `${s.gpu_name || 'CPU'} (${(s.gpu_vram_gb || 0).toFixed(1)} GB) -> ${s.fast_model || ''}`;
-      document.getElementById('coreMeta').textContent = s.latest_version ? ('v' + s.latest_version) : 'CORE';
-      document.getElementById('ollamaMeta').textContent = s.ollama_installed ? 'READY' : 'INSTALL';
-      document.getElementById('torMeta').textContent = s.tor_installed ? 'READY' : 'INSTALL';
+      document.getElementById('preserveBanner').hidden = !s.state_preserved;
+      document.getElementById('shaHint').textContent = s.latest_sha256 ? ('SHA256 ' + s.latest_sha256.slice(0, 12) + '..') : '';
+
+      const comps = Array.isArray(s.components) ? s.components : [];
+      if (comps.length) {
+        document.getElementById('invList').innerHTML = comps.map((c) => {
+          const stCls = String(c.status || '').toLowerCase();
+          return `<div class="inv-row" title="${esc(c.detail)}"><span class="inv-name">${esc(c.name)}</span><span class="inv-ver">${esc(c.version)}</span><span class="inv-det">${esc(c.detail)}</span><span class="inv-badge ${esc(stCls)}">${esc(c.status)}</span></div>`;
+        }).join('');
+      }
+
+      const instLabel = s.installed_version === 'installed' ? 'Existing' : (s.installed_version ? ('v' + s.installed_version) : 'None');
+      document.getElementById('coreMeta').textContent = s.latest_version ? (instLabel + ' -> v' + s.latest_version) : instLabel;
+      document.getElementById('ollamaMeta').textContent = s.ollama_version ? ('v' + s.ollama_version + ' · ' + (s.installed_models?.length || 0) + ' models') : (s.ollama_installed ? 'READY' : 'INSTALL');
+      document.getElementById('torMeta').textContent = s.tor_version ? ('v' + s.tor_version + ' · ' + (s.cve_count || 0) + ' CVEs') : (s.tor_installed ? ('READY · ' + (s.cve_count || 0) + ' CVEs') : 'INSTALL');
 
       document.getElementById('stageLabel').textContent = s.stage_message || 'Ready';
       const pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
@@ -296,7 +344,7 @@
       } else if (s.mode === 'fresh_install') {
         runBtn.textContent = 'Install Stalwart Corset';
       } else if (s.mode === 'update_available' && s.latest_version) {
-        runBtn.textContent = 'Update to v' + s.latest_version + ' & Sync Prereqs';
+        runBtn.textContent = 'Update ' + instLabel + ' -> v' + s.latest_version;
       } else {
         runBtn.textContent = 'Repair / Sync Prereqs & Core';
       }

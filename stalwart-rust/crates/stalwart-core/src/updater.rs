@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub const STALWART_VERSION: &str = "2.5.3";
+pub const STALWART_VERSION: &str = "2.5.4";
 pub const DEFAULT_UPDATE_FEED_URL: &str =
     "https://github.com/sworrl/stalwart-companion/releases/latest/download/releases.json";
 pub const GITHUB_LATEST_API_URL: &str =
@@ -550,6 +550,30 @@ pub async fn fetch_latest_manifest(feed_url: &str) -> Result<ReleaseManifestInfo
     Ok(manifest)
 }
 
+fn extract_ui_semver(html: &str) -> Option<String> {
+    for line in html.lines() {
+        if !line.contains("boot-sub") && !line.contains("Native Rust") && !line.contains("appUpdateChip") {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        for i in 0..bytes.len() {
+            if (bytes[i] == b'v' || bytes[i] == b'>') && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+                    end += 1;
+                }
+                let candidate = &line[start..end];
+                let parts: Vec<&str> = candidate.split('.').collect();
+                if parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Inspects an install root for an installed `stalwart-rust-server.exe` and its recorded version.
 pub fn detect_installed_version(install_dir: &Path) -> Option<String> {
     let server_exe = install_dir.join("stalwart-rust-server.exe");
@@ -562,9 +586,16 @@ pub fn detect_installed_version(install_dir: &Path) -> Option<String> {
         .join("installed.json");
     if let Ok(raw) = fs::read_to_string(&state_path) {
         if let Ok(cfg) = serde_json::from_str::<UpdaterSettings>(&raw) {
-            if !cfg.current_version.trim().is_empty() {
-                return Some(cfg.current_version.trim().to_string());
+            let v = cfg.current_version.trim();
+            if !v.is_empty() && v != "installed" {
+                return Some(v.to_string());
             }
+        }
+    }
+    let ui_index = install_dir.join("corset-ui").join("index.html");
+    if let Ok(html) = fs::read_to_string(&ui_index) {
+        if let Some(ver) = extract_ui_semver(&html) {
+            return Some(ver);
         }
     }
     Some("installed".to_string())
@@ -1107,6 +1138,24 @@ mod tests {
         let st = mgr.check_now().await.unwrap();
         assert!(st.update_available);
         assert_eq!(st.latest_release.unwrap().version, "9.9.9");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_installed_version_falls_back_to_ui_index_html() {
+        let dir = std::env::temp_dir().join(format!("st_upd_ver_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("corset-ui")).unwrap();
+        assert_eq!(detect_installed_version(&dir), None);
+
+        fs::write(dir.join("stalwart-rust-server.exe"), b"stub").unwrap();
+        fs::write(
+            dir.join("corset-ui").join("index.html"),
+            "<div class=\"boot-sub\">v2.5.0 · Native Rust &amp; Local</div>\n",
+        )
+        .unwrap();
+        assert_eq!(detect_installed_version(&dir).as_deref(), Some("2.5.0"));
 
         let _ = fs::remove_dir_all(&dir);
     }
