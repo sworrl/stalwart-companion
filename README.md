@@ -10,12 +10,14 @@ Licensed under the GNU Affero General Public License v3.0 ([LICENSE](LICENSE)).
 
 - Windows 10 or Windows 11 (64-bit)
 - ~6 GB to 25 GB of free disk space depending on which local AI model fits your hardware
-- Optional NVIDIA GPU (auto-detected across 24 GB+, 16 GB, 12 GB, and 8 GB tiers); PCs without an NVIDIA GPU fall back to CPU automatically
+- **GPU (AMD, NVIDIA, or Intel)**: Works with AMD Radeon GPUs (such as RX 7900 XTX, RX 7800 XT, RX 7700 XT, and RX 9070 XT via Ollama's native Windows ROCm and Vulkan support), NVIDIA GeForce/RTX GPUs (CUDA), and Intel Arc GPUs. Setup queries your active PCI GPU's 64-bit VRAM automatically and selects the matching model tier.
+  - CPU-only mode is only a last-resort fallback on PCs with no discrete GPU so the app does not crash; discrete 8 GB to 24 GB+ AMD and NVIDIA cards run inference on the GPU through Ollama.
+  - Development and release testing happen on NVIDIA hardware, while Ollama handles AMD ROCm/Vulkan acceleration directly and Stalwart reads AMD VRAM through the Windows adapter registry and WDDM GPU memory counters.
 
 Model sizes picked automatically during setup:
-- **22 GB+ VRAM**: Gemma 4 12B (`Q4_K_M`) for fast chat, Qwen 3.8 27B (`Q4_K_M`) for deep reasoning
-- **15 GB+ VRAM**: Gemma 4 12B (`Q4_K_M`) for fast chat, Qwen 3.8 27B (`Q3_K_M`) for deep reasoning
-- **11 GB+ VRAM**: Gemma 4 12B (`Q4_K_M`)
+- **22 GB+ VRAM** (e.g. RX 7900 XTX, RTX 3090/4090/5090): Gemma 4 12B (`Q4_K_M`) for fast chat, Qwen 3.8 27B (`Q4_K_M`) for deep reasoning
+- **15 GB+ VRAM** (e.g. RX 7800 XT / 9070 XT, RTX 4080 / 5070 Ti): Gemma 4 12B (`Q4_K_M`) for fast chat, Qwen 3.8 27B (`Q3_K_M`) for deep reasoning
+- **11 GB+ VRAM** (e.g. RX 7700 XT / 6700 XT, RTX 3060 12G / 4070): Gemma 4 12B (`Q4_K_M`)
 - **8 GB VRAM or CPU fallback**: Gemma 4 E4B (`Q4_K_M`)
 
 ## Quick Install (Windows 10/11)
@@ -173,9 +175,9 @@ flowchart TD
   - `tokio`, `axum`, and `tower-http` run the async runtime, 70+ `/api/corset/*` REST/SSE routes, and local UI serving.
   - `reqwest` with `rustls-tls` and `socks` gives pure-Rust TLS (no OpenSSL DLL installs on Windows) plus `socks5h://` remote DNS resolution so DNS queries go through Tor instead of clearnet.
   - `tokio-tungstenite` drives headless Chromium over raw WebSocket Chrome DevTools Protocol (CDP) with zero Puppeteer or Node dependencies.
-  - `sysinfo` collects CPU/RAM metrics alongside `nvidia-smi` polling for GPU VRAM, thermals, and board power.
+  - `sysinfo` collects CPU/RAM metrics alongside `nvidia-smi` on NVIDIA cards or Windows 64-bit adapter registry plus WDDM `\GPU Adapter Memory(*)\Dedicated Usage` counters on AMD and Intel cards.
   - `sha2`, `hex`, `regex`, `serde`, `serde_json`, `chrono`, `uuid`, and `clap` handle GGUF hashing, media deduplication, tool parsing, disk JSON state, timestamps, IDs, and CLI flags.
-- Ollama (`127.0.0.1:11434`) handles CUDA and CPU model inference, GGUF loading, base64 vision inputs, streaming thinking tokens, and instant VRAM eviction (`keep_alive: 0` for Gaming Mode) without statically linking CUDA into the Rust server.
+- Ollama (`127.0.0.1:11434`) handles CUDA, ROCm, Vulkan, and CPU model inference, GGUF loading, base64 vision inputs, streaming thinking tokens, and instant VRAM eviction (`keep_alive: 0` for Gaming Mode) without statically linking GPU runtime toolkits into the Rust server.
 
 ### How a Chat Turn Works End-to-End
 
@@ -213,7 +215,7 @@ Inside `stalwart-core`, modules are split cleanly by job:
 - `browser.rs` launches ephemeral headless Edge/Chrome processes over WebSocket CDP to click, navigate, scroll, run JS, index elements, and capture screenshots.
 - `media.rs` scrapes image and video URLs, downloads over privacy or direct clients with bounded concurrency, deduplicates by SHA-256, organizes local galleries, and prepares base64 frames for `inspect_media`.
 - `cve_db.rs` keeps a local CVE + CISA KEV store synced from CISA KEV, NVD API 2.0, CIRCL, FIRST EPSS, and OSV, ranked locally with BM25 + 3-gram scoring.
-- `setup.rs` detects NVIDIA VRAM tiers or CPU fallback, checks WebView2 and Ollama, pulls tier-matched models, sets `OLLAMA_CONTEXT_LENGTH=16384`, installs Tor, and streams setup progress.
+- `setup.rs` detects AMD, NVIDIA, and Intel GPU VRAM (using `nvidia-smi` or Windows 64-bit PCI adapter registry with CPU fallback), checks WebView2 and Ollama, pulls tier-matched models, sets `OLLAMA_CONTEXT_LENGTH=16384`, installs Tor, and streams setup progress.
 - `gamemode.rs` and `telemetry.rs` back 1-click Gaming Mode (evicting Ollama VRAM and pausing background sweeps) plus live GPU/RAM/CPU/thermal telemetry (`GET /api/vram`, `GET /api/corset/telemetry`).
 - `workspace.rs`, `state_store.rs`, `weather.rs`, `tripwire.rs`, and `process.rs` handle scoped workspace file operations, `state/corset/state.json` persistence, ambient weather/chroma state, stream safety checks, and zero-console Windows subprocesses.
 

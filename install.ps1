@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $RepoSlug = "sworrl/stalwart-companion"
-$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.0/Stalwart-Corset-v2.5.0-win64.zip"
+$FallbackZipUrl = "https://github.com/$RepoSlug/releases/download/v2.5.1/Stalwart-Corset-v2.5.1-win64.zip"
 
 Write-Host ""
 Write-Host "Stalwart Corset Installer (GNU AGPL-3.0)" -ForegroundColor Cyan

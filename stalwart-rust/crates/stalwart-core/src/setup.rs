@@ -100,28 +100,28 @@ pub struct SetupRunReport {
 pub fn recommend_models_for_vram(vram_gb: f64) -> ModelRecommendation {
     if vram_gb >= 22.0 {
         ModelRecommendation {
-            tier: "24GB+ Ultra (RTX 3090/4090/5090 Laptop)".into(),
+            tier: "24GB+ Ultra (RX 7900 XTX / RTX 3090 / 4090 / 5090)".into(),
             heavy_model: "hf.co/bartowski/orcarouter_Qwen3.8-27B-Uncensored-GGUF:Q4_K_M".into(),
             fast_model: "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M".into(),
             min_context: 16384,
         }
     } else if vram_gb >= 15.0 {
         ModelRecommendation {
-            tier: "16GB Mid-High (RTX 4060 Ti 16G / 5070 Ti / 4080)".into(),
+            tier: "16GB Mid-High (RX 7800 XT / 9070 XT / RTX 4080 / 5070 Ti)".into(),
             heavy_model: "hf.co/bartowski/orcarouter_Qwen3.8-27B-Uncensored-GGUF:Q3_K_M".into(),
             fast_model: "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M".into(),
             min_context: 16384,
         }
     } else if vram_gb >= 11.0 {
         ModelRecommendation {
-            tier: "12GB Balanced (RTX 3060 12G / 4070 / 5070)".into(),
+            tier: "12GB Balanced (RX 7700 XT / 6700 XT / RTX 3060 12G / 4070)".into(),
             heavy_model: "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M".into(),
             fast_model: "hf.co/TrevorJS/gemma-4-12B-it-uncensored-GGUF:Q4_K_M".into(),
             min_context: 16384,
         }
     } else {
         ModelRecommendation {
-            tier: "8GB Compact (RTX 3070 / 4060 / 5060)".into(),
+            tier: "8GB Compact / CPU (RX 7600 / RTX 3070 / 4060 / 5060)".into(),
             heavy_model: "hf.co/coder3101/gemma-4-E4B-it-heretic-GGUF:Q4_K_M".into(),
             fast_model: "hf.co/coder3101/gemma-4-E4B-it-heretic-GGUF:Q4_K_M".into(),
             min_context: 16384,
@@ -162,6 +162,59 @@ pub fn detect_ollama_path() -> Option<PathBuf> {
     None
 }
 
+/// Parses `AdapterName|Bytes` output lines and returns `(name, vram_mb)` for the largest-VRAM adapter.
+pub fn parse_windows_gpu_adapter_lines(out: &str) -> Option<(String, f64)> {
+    let mut best: Option<(String, f64)> = None;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((name_raw, bytes_raw)) = trimmed.rsplit_once('|') else {
+            continue;
+        };
+        let name = name_raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let Ok(bytes) = bytes_raw.trim().parse::<u64>() else {
+            continue;
+        };
+        if bytes == 0 {
+            continue;
+        }
+        let mb = (bytes as f64) / (1024.0 * 1024.0);
+        if best.as_ref().map_or(true, |(_, best_mb)| mb > *best_mb) {
+            best = Some((name.to_string(), mb));
+        }
+    }
+    best
+}
+
+/// Detects active Windows PCI GPU adapter name and 64-bit dedicated VRAM (in MB) across AMD, NVIDIA, and Intel.
+pub async fn detect_windows_gpu_adapter() -> Option<(String, f64)> {
+    #[cfg(not(windows))]
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        let script = r#"$active = Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match '^PCI\\' } | Select-Object Name, AdapterRAM; $reg = Get-ItemProperty -Path 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' -ErrorAction SilentlyContinue; foreach ($g in $active) { $m = $reg | Where-Object { $_.DriverDesc -eq $g.Name -and $_.'HardwareInformation.qwMemorySize' -gt 0 } | Select-Object -First 1; $bytes = if ($m) { [uint64]$m.'HardwareInformation.qwMemorySize' } else { [uint64]$g.AdapterRAM }; Write-Output ($g.Name + '|' + $bytes) }"#;
+        let (ok, out) = run_hidden_command(
+            "powershell.exe",
+            &["-NoProfile", "-Command", script],
+            None,
+            Duration::from_secs(4),
+        )
+        .await
+        .ok()?;
+        if !ok {
+            return None;
+        }
+        parse_windows_gpu_adapter_lines(&out)
+    }
+}
+
 pub async fn detect_gpu_tier() -> (String, f64) {
     let args = ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"];
     if let Ok((true, out)) = run_hidden_command("nvidia-smi", &args, None, Duration::from_secs(3)).await {
@@ -170,11 +223,17 @@ pub async fn detect_gpu_tier() -> (String, f64) {
             if parts.len() >= 2 {
                 let name = parts[0].to_string();
                 let mb: f64 = parts[1].parse().unwrap_or(0.0);
-                return (name, (mb / 1024.0 * 10.0).round() / 10.0);
+                if mb > 0.0 {
+                    return (name, (mb / 1024.0 * 10.0).round() / 10.0);
+                }
             }
         }
     }
-    ("Unknown GPU / CPU Fallback".into(), 0.0)
+    if let Some((name, total_mb)) = detect_windows_gpu_adapter().await {
+        let gb = (total_mb / 1024.0 * 10.0).round() / 10.0;
+        return (name, gb);
+    }
+    ("CPU Fallback (No Discrete GPU Detected)".into(), 0.0)
 }
 
 pub async fn detect_webview2() -> bool {
@@ -876,10 +935,21 @@ mod tests {
 
     #[test]
     fn test_recommend_models_for_vram_tiers() {
-        assert!(recommend_models_for_vram(24.0).heavy_model.contains("27B-Uncensored-GGUF:Q4_K_M"));
+        let ultra = recommend_models_for_vram(24.0);
+        assert!(ultra.tier.contains("RX 7900 XTX"));
+        assert!(ultra.heavy_model.contains("27B-Uncensored-GGUF:Q4_K_M"));
+        assert!(ultra.fast_model.contains("gemma-4-12B-it-uncensored"));
         assert!(recommend_models_for_vram(16.0).heavy_model.contains("27B-Uncensored-GGUF:Q3_K_M"));
         assert!(recommend_models_for_vram(12.0).heavy_model.contains("gemma-4-12B-it-uncensored"));
         assert!(recommend_models_for_vram(8.0).heavy_model.contains("gemma-4-E4B-it-heretic"));
+    }
+
+    #[test]
+    fn test_parse_windows_gpu_adapter_lines_picks_largest_vram() {
+        let sample = "AMD Radeon(TM) Graphics|536870912\nAMD Radeon RX 7900 XTX|25769803776\n";
+        let (name, mb) = parse_windows_gpu_adapter_lines(sample).expect("parsed GPU");
+        assert_eq!(name, "AMD Radeon RX 7900 XTX");
+        assert!((mb - 24576.0).abs() < 1.0);
     }
 
     #[test]

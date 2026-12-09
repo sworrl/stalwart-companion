@@ -1,9 +1,11 @@
 use crate::ollama::OllamaClient;
 use crate::process::run_hidden_command;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use sysinfo::{Pid, ProcessesToUpdate, System};
+use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GpuTelemetry {
@@ -72,7 +74,7 @@ pub struct TelemetrySnapshot {
 }
 
 #[derive(Debug, Clone, Default)]
-struct NvidiaSample {
+struct GpuSample {
     name: String,
     total_vram_mb: f64,
     free_vram_mb: f64,
@@ -83,6 +85,8 @@ struct NvidiaSample {
 
 pub struct TelemetryCollector {
     sys: Arc<Mutex<System>>,
+    has_nvidia_smi: AtomicBool,
+    cached_windows_gpu: Arc<AsyncMutex<Option<Option<(String, f64)>>>>,
 }
 
 impl Default for TelemetryCollector {
@@ -98,10 +102,12 @@ impl TelemetryCollector {
         sys.refresh_cpu_usage();
         Self {
             sys: Arc::new(Mutex::new(sys)),
+            has_nvidia_smi: AtomicBool::new(true),
+            cached_windows_gpu: Arc::new(AsyncMutex::new(None)),
         }
     }
 
-    async fn query_nvidia_smi() -> Option<NvidiaSample> {
+    async fn query_nvidia_smi() -> Option<GpuSample> {
         let (ok, out) = run_hidden_command(
             "nvidia-smi",
             &[
@@ -121,7 +127,7 @@ impl TelemetryCollector {
         if cols.len() < 6 {
             return None;
         }
-        Some(NvidiaSample {
+        Some(GpuSample {
             name: cols[0].to_string(),
             total_vram_mb: cols[1].parse().unwrap_or(24576.0),
             free_vram_mb: cols[2].parse().unwrap_or(0.0),
@@ -129,6 +135,44 @@ impl TelemetryCollector {
             power_watts: cols[4].parse().unwrap_or(0.0),
             temp_c: cols[5].parse().unwrap_or(0.0),
         })
+    }
+
+    async fn resolve_fallback_adapter(&self) -> Option<(String, f64)> {
+        let mut guard = self.cached_windows_gpu.lock().await;
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+        let detected = crate::setup::detect_windows_gpu_adapter().await;
+        *guard = Some(detected.clone());
+        detected
+    }
+
+    async fn query_wddm_dedicated_used_mb() -> Option<f64> {
+        #[cfg(not(windows))]
+        {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            let script = "(Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage' -ErrorAction SilentlyContinue).CounterSamples | Measure-Object CookedValue -Maximum | Select-Object -ExpandProperty Maximum";
+            let (ok, out) = run_hidden_command(
+                "powershell.exe",
+                &["-NoProfile", "-Command", script],
+                None,
+                Duration::from_millis(1800),
+            )
+            .await
+            .ok()?;
+            if !ok {
+                return None;
+            }
+            let bytes: f64 = out.lines().find(|l| !l.trim().is_empty())?.trim().parse().ok()?;
+            if bytes >= 0.0 {
+                Some(bytes / (1024.0 * 1024.0))
+            } else {
+                None
+            }
+        }
     }
 
     pub async fn collect(
@@ -142,8 +186,15 @@ impl TelemetryCollector {
         gaming_mode: bool,
         handoffs: Vec<HandoffEvent>,
     ) -> TelemetrySnapshot {
-        let (nvidia_res, running_res) =
-            tokio::join!(Self::query_nvidia_smi(), ollama.list_running());
+        let try_nvidia = self.has_nvidia_smi.load(Ordering::Relaxed);
+        let (nvidia_res, running_res) = if try_nvidia {
+            tokio::join!(Self::query_nvidia_smi(), ollama.list_running())
+        } else {
+            (None, ollama.list_running().await)
+        };
+        if try_nvidia && nvidia_res.is_none() {
+            self.has_nvidia_smi.store(false, Ordering::Relaxed);
+        }
 
         let (num_cpu, cpu_usage_pct, total_ram_mb, used_ram_mb, rss_mb) = {
             let mut sys = self.sys.lock().expect("sysinfo mutex");
@@ -178,14 +229,36 @@ impl TelemetryCollector {
             Err(_) => (false, Vec::new(), 0.0),
         };
 
-        let nv = nvidia_res.unwrap_or_else(|| NvidiaSample {
-            name: "Local GPU".into(),
-            total_vram_mb: 0.0,
-            free_vram_mb: 0.0,
-            util_pct: 0.0,
-            power_watts: 0.0,
-            temp_c: 0.0,
-        });
+        let nv = if let Some(sample) = nvidia_res {
+            sample
+        } else {
+            let (adapter_opt, wddm_used_opt) = tokio::join!(
+                self.resolve_fallback_adapter(),
+                Self::query_wddm_dedicated_used_mb()
+            );
+            if let Some((name, total_vram_mb)) = adapter_opt {
+                let effective_agent = if gaming_mode { 0.0 } else { agent_vram_mb };
+                let used_mb = wddm_used_opt.unwrap_or(effective_agent).max(effective_agent);
+                let free_vram_mb = (total_vram_mb - used_mb).max(0.0);
+                GpuSample {
+                    name,
+                    total_vram_mb,
+                    free_vram_mb,
+                    util_pct: 0.0,
+                    power_watts: 0.0,
+                    temp_c: 0.0,
+                }
+            } else {
+                GpuSample {
+                    name: "Local GPU".into(),
+                    total_vram_mb: 0.0,
+                    free_vram_mb: 0.0,
+                    util_pct: 0.0,
+                    power_watts: 0.0,
+                    temp_c: 0.0,
+                }
+            }
+        };
 
         let final_agent_mb = if gaming_mode { 0.0 } else { agent_vram_mb };
         let final_agent_gb = final_agent_mb / 1024.0;

@@ -13848,26 +13848,36 @@ function openCapabilityDiscoveryModal(cap) {
   });
 }
 
+function shortGpuLabel(name) {
+  const s = String(name || 'Local GPU')
+    .replace(/\b(NVIDIA GeForce|AMD Radeon|Intel\(R\)|Laptop GPU)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s || 'Local GPU';
+}
+
 function openHardwareDrilldownModal() {
   const t = state.telemetry || {};
   const gpu = t.gpu || {};
   const npu = t.npu || {};
   const cpu = t.cpu || {};
   const handoffs = Array.isArray(t.handoffs) ? t.handoffs : [];
+  const gpuLabel = gpu.name || 'Local GPU';
+  const gpuShort = shortGpuLabel(gpuLabel);
   const body = `
     <div style="display:flex;flex-direction:column;gap:10px">
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
         <div class="osint-cell">
-          <div class="osint-cell-label">GPU · NVIDIA RTX 5090</div>
+          <div class="osint-cell-label">GPU · ${esc(gpuLabel)}</div>
           <div class="osint-cell-val"><strong>${(gpu.agent_vram_gb || 0).toFixed(2)} GB Agent VRAM</strong><br>${esc(gpu.placement || 'On-demand router')}</div>
         </div>
         <div class="osint-cell">
-          <div class="osint-cell-label">NPU · Intel Arrow Lake AI Boost</div>
+          <div class="osint-cell-label">NPU / Sidecar</div>
           <div class="osint-cell-val"><strong>${esc((npu.state || 'ready').toUpperCase())} · ${npu.total_calls || 0} calls</strong><br>${npu.index_chunks || 4864} RAG chunks · ${npu.last_latency_ms || 0}ms</div>
         </div>
         <div class="osint-cell">
-          <div class="osint-cell-label">CPU · Pure-Go Engine</div>
-          <div class="osint-cell-val"><strong>${(cpu.agent_rss_mb || 28).toFixed(1)} MB RSS</strong><br>${cpu.goroutines || 18} goroutines · ${cpu.num_cpu || 24} cores</div>
+          <div class="osint-cell-label">CPU · Rust Engine</div>
+          <div class="osint-cell-val"><strong>${(cpu.agent_rss_mb || 28).toFixed(1)} MB RSS</strong><br>${cpu.worker_threads || cpu.num_cpu || 18} threads · ${cpu.num_cpu || 24} cores</div>
         </div>
       </div>
       <div class="osint-cell">
@@ -13879,12 +13889,12 @@ function openHardwareDrilldownModal() {
       <div class="form-actions">
         <button class="btn" data-action="warm-npu">${icon('sliders')}<span>Warm NPU Sidecar</span></button>
         <button class="btn" data-action="reindex-npu">${icon('refresh')}<span>Re-Index Corpus on NPU</span></button>
-        <button class="btn btn-primary" data-action="warm-5090">${icon('sparkle')}<span>Warm RTX 5090 Model</span></button>
+        <button class="btn btn-primary" data-action="warm-5090">${icon('sparkle')}<span>Warm ${esc(gpuShort)} Model</span></button>
       </div>
     </div>`;
   openSheet('Hardware Accelerators & Handoff Matrix', body, {
     icon: 'sparkle',
-    subtitle: 'Dedicated Agent-Only Telemetry · RTX 5090 + Intel Arrow Lake NPU + Go Engine',
+    subtitle: `Dedicated Agent-Only Telemetry · ${gpuLabel} + ${npu.device || 'Optional NPU'} + Rust Engine`,
     width: 640,
   });
 }
@@ -14060,7 +14070,7 @@ const GAMING_PRESETS = {
     id: 'vram_only',
     name: 'VRAM-Only Silicon Flush',
     badge: 'VRAM CLEAR',
-    desc: 'Unloads resident Ollama models from RTX 5090 memory immediately while keeping Corset workspace, LiquidBrain & OSINT live.',
+    desc: 'Unloads resident Ollama models from GPU memory immediately while keeping Corset workspace, LiquidBrain & OSINT live.',
     specs: '0 MB Agent VRAM · UI & Telemetry Active · 5m Router',
     config: {
       evictVram: true,
@@ -14192,7 +14202,8 @@ async function snapshotGamingSiliconNow(silent = false) {
 }
 
 async function flushGamingVramOnly() {
-  toast('Flushing resident Ollama models from RTX 5090 VRAM…');
+  const gpuShort = shortGpuLabel(state.telemetry?.gpu?.name);
+  toast(`Flushing resident Ollama models from ${gpuShort} VRAM…`);
   try {
     const targetModel = state.activeModel || (state.modelId !== 'auto' ? state.modelId : state.model) || 'auto';
     const r = await fetch('/api/corset/model', {
@@ -14212,9 +14223,9 @@ async function flushGamingVramOnly() {
         state.telemetry.gpu.agent_vram_gb = 0;
         state.telemetry.gpu.agent_vram_mb = 0;
       }
-      pushGamingAuditLog('VRAM FLUSH', 'Unloaded resident Ollama weights from RTX 5090 VRAM without stopping UI.');
+      pushGamingAuditLog('VRAM FLUSH', `Unloaded resident Ollama weights from ${gpuShort} VRAM without stopping UI.`);
       await snapshotGamingSiliconNow(true);
-      toast('RTX 5090 Agent VRAM flushed to 0.0 GB', 'ok');
+      toast(`${gpuShort} Agent VRAM flushed to 0.0 GB`, 'ok');
     }
   } catch (err) {
     toast(`VRAM flush failed: ${err.message}`, 'warn');
@@ -14222,6 +14233,7 @@ async function flushGamingVramOnly() {
 }
 
 async function controlGamingModelResidency(modelId, op = 'unload') {
+  const gpuShort = shortGpuLabel(state.telemetry?.gpu?.name);
   const m = modelId || state.modelId || state.model;
   if (op === 'warm') {
     const blocked = isModelBlocklistedOrPoisoned(m);
@@ -14231,7 +14243,7 @@ async function controlGamingModelResidency(modelId, op = 'unload') {
       return;
     }
   }
-  toast(op === 'warm' ? `Warming ${m} in RTX 5090 VRAM…` : `Evicting ${m} from RTX 5090 VRAM…`);
+  toast(op === 'warm' ? `Warming ${m} in ${gpuShort} VRAM…` : `Evicting ${m} from ${gpuShort} VRAM…`);
   try {
     const r = await fetch('/api/corset/model', {
       method: 'POST',
@@ -14245,9 +14257,9 @@ async function controlGamingModelResidency(modelId, op = 'unload') {
         MODELS.length = 0;
         normalized.forEach((item) => MODELS.push(item));
       }
-      pushGamingAuditLog(op === 'warm' ? 'WARM' : 'EVICT', `${op === 'warm' ? 'Preloaded' : 'Unloaded'} model "${m}" on RTX 5090.`);
+      pushGamingAuditLog(op === 'warm' ? 'WARM' : 'EVICT', `${op === 'warm' ? 'Preloaded' : 'Unloaded'} model "${m}" on ${gpuShort}.`);
       await snapshotGamingSiliconNow(true);
-      toast(op === 'warm' ? `${m} warm in RTX 5090 VRAM` : `${m} evicted from RTX 5090 VRAM`, 'ok');
+      toast(op === 'warm' ? `${m} warm in ${gpuShort} VRAM` : `${m} evicted from ${gpuShort} VRAM`, 'ok');
     }
   } catch (err) {
     toast(`Model action failed: ${err.message}`, 'warn');
@@ -14274,8 +14286,9 @@ function renderGamingView() {
   const npu = tel.npu || {};
   const si = state.selfImprove || {};
 
-  const gpuName = gpu.name || 'NVIDIA GeForce RTX 5090 Laptop GPU';
-  const totalMb = Math.max(1024, Number(gpu.total_vram_mb) || 24463);
+  const gpuName = gpu.name || 'Local GPU';
+  const gpuShort = shortGpuLabel(gpuName);
+  const totalMb = Math.max(1024, Number(gpu.total_vram_mb) || 24576);
   const totalGb = totalMb / 1024;
   const freeMb = clamp(Number(gpu.free_vram_mb ?? (totalMb * 0.75)), 0, totalMb);
   const rawAgentMb = Number(gpu.agent_vram_mb ?? ((gpu.agent_vram_gb || 0) * 1024)) || 0;
@@ -14329,7 +14342,7 @@ function renderGamingView() {
     return `<div class="gm-model-row">
       <div class="gm-model-meta">
         <strong>${esc(m.name || m.id)}${secBadge}</strong>
-        <span>${esc(m.meta || 'Local Ollama CUDA Model')}</span>
+        <span>${esc(m.meta || 'Local Ollama GPU Model')}</span>
       </div>
       <div style="display:flex;align-items:center;gap:6px">
         <span class="gm-res-badge ${isLoaded ? 'loaded' : 'evicted'}">${isLoaded ? 'RESIDENT IN VRAM' : 'EVICTED · 0 MB'}</span>
@@ -14339,7 +14352,7 @@ function renderGamingView() {
   }).join('');
 
   const toggles = [
-    ['evictVram', 'Evict All RTX 5090 Ollama Models on Engage', 'Unloads 30B/7B weights immediately so games get full 24 GB GDDR7 headroom.'],
+    ['evictVram', 'Evict All GPU Ollama Models on Engage', 'Unloads local model weights immediately so games get full VRAM headroom.'],
     ['pauseEvolution', 'Pause Autonomous Self-Evolution & AST Daemon', 'Halts background AST inspection, web/OSINT harvesting, and skill synthesis epochs.'],
     ['freezeLiquidUi', 'Freeze 60fps LiquidBrain Canvas & CSS Shaders', 'Cancels requestAnimationFrame loops and backdrop animations for 0% DWM GPU load.'],
     ['suspendPolling', 'Suspend 2.5s Telemetry & SSE Event Bus Loops', 'Stops periodic HTTP/SSE polling timers until Gaming Mode is disabled or manually probed.'],
@@ -14353,7 +14366,7 @@ function renderGamingView() {
     : `<div class="gm-audit-item"><span class="gm-audit-tag">READY</span><span>Gaming Mode Cockpit initialized. Left sidebar &amp; full silicon controls online.</span></div>`;
 
   const subsys = [
-    ['RTX 5090 Agent VRAM', armed ? '0 MB · FREED' : `${agentGb} GB`, armed || agentMb === 0],
+    [`${gpuShort} Agent VRAM`, armed ? '0 MB · FREED' : `${agentGb} GB`, armed || agentMb === 0],
     ['Self-Evolution Epochs', (armed && cfg.pauseEvolution) || si.paused ? 'PAUSED' : `ACTIVE · E#${si.current_epoch || 1}`, (armed && cfg.pauseEvolution) || !!si.paused],
     ['LiquidBrain 60fps UI', armed && cfg.freezeLiquidUi ? 'FROZEN (0% GPU)' : 'ORGANIC LIVE', armed && cfg.freezeLiquidUi],
     ['Telemetry & SSE Bus', armed && cfg.suspendPolling ? 'SUSPENDED' : '2.5s STREAM', armed && cfg.suspendPolling],
@@ -14367,7 +14380,7 @@ function renderGamingView() {
         <div>
           <div class="gm-hero-kicker">
             <span class="gm-status-pill ${armed ? 'is-live' : ''}"><i></i>${armed ? 'GAMING MODE ACTIVE · SILICON FREED' : 'STANDBY · AI ROUTER ARMED'}</span>
-            <span>${esc(gpuName)} · ${totalGb.toFixed(1)} GB GDDR7</span>
+            <span>${esc(gpuName)} · ${totalGb.toFixed(1)} GB VRAM</span>
           </div>
           <h1 class="gm-hero-title">
             ${icon('gamepad')}
@@ -14375,8 +14388,8 @@ function renderGamingView() {
           </h1>
           <p class="gm-hero-sub">
             ${armed
-              ? 'Zero-overhead Gaming Mode is ENGAGED. Resident Ollama LLM weights are evicted from RTX 5090 VRAM, autonomous Self-Evolution threads and 60fps UI shaders are frozen, and the left workspace navigation remains 100% unlocked.'
-              : 'Configure exactly how Stalwart Corset yields GPU VRAM, CPU goroutines, DWM shader budget, and background daemons while gaming — or trigger an instant 1-click VRAM flush at any time.'}
+              ? `Zero-overhead Gaming Mode is ENGAGED. Resident Ollama LLM weights are evicted from ${esc(gpuShort)} VRAM, autonomous Self-Evolution threads and 60fps UI shaders are frozen, and the left workspace navigation remains 100% unlocked.`
+              : 'Configure exactly how Stalwart Corset yields GPU VRAM, CPU threads, DWM shader budget, and background daemons while gaming — or trigger an instant 1-click VRAM flush at any time.'}
           </p>
           <div class="gm-hero-badges">
             <span class="gm-chip ${armed ? 'ok' : ''}"><b>Agent VRAM:</b> ${armed ? '0.00 GB (Evicted)' : `${agentGb} GB`}</span>
@@ -14408,7 +14421,7 @@ function renderGamingView() {
       <section class="gm-graphics-grid">
         <div class="gm-card">
           <div class="gm-card-head">
-            <span class="gm-card-title">${icon('layers')}<span>RTX 5090 GDDR7 VRAM Allocation</span></span>
+            <span class="gm-card-title">${icon('layers')}<span>${esc(gpuShort)} VRAM Allocation</span></span>
             <span class="gm-card-tag ${armed ? 'ok' : ''}">${freeGb} GB FREE (${Math.round(freePct)}%)</span>
           </div>
           <div class="gm-vram-body">
@@ -14429,7 +14442,7 @@ function renderGamingView() {
             </div>
             <div class="gm-vram-legend">
               <div class="gm-legend-row">
-                <span class="gm-legend-lbl"><i class="gm-swatch" style="background:#4ce6b0"></i>Free GDDR7 Headroom</span>
+                <span class="gm-legend-lbl"><i class="gm-swatch" style="background:#4ce6b0"></i>Free VRAM Headroom</span>
                 <span class="gm-legend-val">${freeGb} GB (${ freeMb } MB)</span>
               </div>
               <div class="gm-legend-row">
@@ -14465,7 +14478,7 @@ function renderGamingView() {
           <div class="gm-dials-row">
             <div class="gm-dial">
               ${renderGamingRadialDialSvg(utilPct, '#4ce6b0', `${utilPct}%`, 'CORE')}
-              <span class="gm-dial-lbl">CUDA Core</span>
+              <span class="gm-dial-lbl">GPU Core</span>
               <span class="gm-dial-sub">${armed ? 'Game Ready' : 'Shared'}</span>
             </div>
             <div class="gm-dial">
@@ -14489,18 +14502,18 @@ function renderGamingView() {
         <div class="gm-card">
           <div class="gm-card-head">
             <span class="gm-card-title">${icon('bolt')}<span>Compute Plane Isolation &amp; Subsystems</span></span>
-            <span class="gm-card-tag ok">CGO=0 · PURE GO</span>
+            <span class="gm-card-tag ok">RUST KERNEL</span>
           </div>
           <svg class="gm-topo-svg" viewBox="0 0 360 92" aria-label="Tri-Plane Silicon Isolation Diagram">
             <line x1="112" y1="46" x2="142" y2="46" stroke="${armed ? 'rgba(116,238,196,0.45)' : 'rgba(255,92,138,0.55)'}" stroke-width="2" stroke-dasharray="${armed ? '3 3' : 'none'}"/>
             <line x1="218" y1="46" x2="248" y2="46" stroke="rgba(92,225,255,0.48)" stroke-width="2"/>
             <rect x="10" y="14" width="102" height="64" rx="8" fill="rgba(16,24,22,0.9)" stroke="${armed ? '#4ce6b0' : '#ff5c8a'}" stroke-width="1.3"/>
-            <text x="61" y="33" text-anchor="middle" fill="#e9eef4" style="font-family:var(--font-mono);font-size:8px;font-weight:700">RTX 5090 GPU</text>
+            <text x="61" y="33" text-anchor="middle" fill="#e9eef4" style="font-family:var(--font-mono);font-size:8px;font-weight:700">${esc(gpuShort)}</text>
             <text x="61" y="49" text-anchor="middle" fill="${armed ? '#4ce6b0' : '#ff85a8'}" style="font-family:var(--font-mono);font-size:9.5px;font-weight:700">${armed ? '0 MB AGENT' : `${agentGb} GB LLM`}</text>
             <text x="61" y="64" text-anchor="middle" fill="rgba(255,255,255,0.5)" style="font-family:var(--font-mono);font-size:7px">${freeGb} GB Free</text>
 
             <rect x="142" y="14" width="76" height="64" rx="8" fill="rgba(20,18,26,0.9)" stroke="rgba(255,209,102,0.55)" stroke-width="1.2"/>
-            <text x="180" y="33" text-anchor="middle" fill="#e9eef4" style="font-family:var(--font-mono);font-size:8px;font-weight:700">GO KERNEL</text>
+            <text x="180" y="33" text-anchor="middle" fill="#e9eef4" style="font-family:var(--font-mono);font-size:8px;font-weight:700">RUST KERNEL</text>
             <text x="180" y="49" text-anchor="middle" fill="#ffd166" style="font-family:var(--font-mono);font-size:9px;font-weight:700">${rssMb} MB</text>
             <text x="180" y="64" text-anchor="middle" fill="rgba(255,255,255,0.5)" style="font-family:var(--font-mono);font-size:7px">${goroutines}g · ${heapMb}M heap</text>
 
@@ -14558,7 +14571,7 @@ function renderGamingView() {
             </div>
           </div>
           <div class="gm-policy-box">
-            <div class="gm-policy-lbl"><span>Target Game VRAM Reserve Floor (RTX 5090)</span><b id="gmFloorValLabel">${cfg.vramReserveGb || 22} GB Reserve</b></div>
+            <div class="gm-policy-lbl"><span>Target Game VRAM Reserve Floor (${esc(gpuShort)})</span><b id="gmFloorValLabel">${cfg.vramReserveGb || 22} GB Reserve</b></div>
             <input type="range" class="gm-range" id="gmVramFloorRange" min="12" max="24" step="1" value="${cfg.vramReserveGb || 22}">
           </div>
         </div>
@@ -14618,10 +14631,11 @@ function syncGameModeUI(enabled, unloaded = [], opts = {}) {
   const txt = $('#gameModeText');
   const dot = $('#gameModeDot');
   if (pill) {
+    const gpuShort = shortGpuLabel(state.telemetry?.gpu?.name);
     pill.classList.toggle('is-active', !!enabled);
     pill.title = enabled
-      ? `Gaming Mode ACTIVE — RTX 5090 VRAM freed${unloaded?.length ? ` (${unloaded.join(', ')})` : ''}. Click to resume AI or open Gaming Mode in left sidebar.`
-      : '1-Click Gaming Mode: unload RTX 5090 models & pause background threads (or click Gaming Mode in left pane for full cockpit)';
+      ? `Gaming Mode ACTIVE — ${gpuShort} VRAM freed${unloaded?.length ? ` (${unloaded.join(', ')})` : ''}. Click to resume AI or open Gaming Mode in left sidebar.`
+      : `1-Click Gaming Mode: unload ${gpuShort} models & pause background threads (or click Gaming Mode in left pane for full cockpit)`;
   }
   if (txt) txt.textContent = enabled ? 'GAMING MODE' : 'Game Mode';
   if (dot) dot.classList.toggle('is-live', !!enabled);
@@ -14749,18 +14763,19 @@ async function toggleGameMode(explicitAction = 'toggle') {
         state.selfImprove.running = !state.selfImprove.paused;
       }
       if (enabled) state.tokPerSec = 0;
+      const gpuShort = shortGpuLabel(state.telemetry?.gpu?.name);
       pushGamingAuditLog(
         enabled ? 'ENGAGED' : 'RESUMED',
         enabled
           ? `Gaming Mode ENABLED (${(GAMING_PRESETS[state.gamingConfig?.preset]?.name) || 'Custom'}). ${unloadedList.length ? `Evicted: ${unloadedList.join(', ')}. ` : ''}0 MB Agent VRAM.`
-          : 'Gaming Mode DISABLED. On-demand RTX 5090 router, Self-Evolution & Liquid UI resumed.'
+          : `Gaming Mode DISABLED. On-demand ${gpuShort} router, Self-Evolution & Liquid UI resumed.`
       );
       syncGameModeUI(enabled, unloadedList);
       if (enabled) {
         const uList = unloadedList.length ? `Unloaded: ${unloadedList.join(', ')}. ` : '';
-        toast(`🎮 Gaming Mode ENABLED — ${uList}RTX 5090 VRAM freed (0.0 GB) & background daemons paused.`, 'ok');
+        toast(`🎮 Gaming Mode ENABLED — ${uList}${gpuShort} VRAM freed (0.0 GB) & background daemons paused.`, 'ok');
       } else {
-        toast('⚡ Gaming Mode OFF — Autonomous Self-Evolution resumed & on-demand RTX 5090 router armed.', 'ok');
+        toast(`⚡ Gaming Mode OFF — Autonomous Self-Evolution resumed & on-demand ${gpuShort} router armed.`, 'ok');
       }
       updateSidebarBadgesInPlace();
       updateHardwareCard();
@@ -16113,7 +16128,7 @@ function openBrainInspectorModal() {
           <div class="brain-gauge-bar"><i id="biArousalBar" style="width:${arousalPct}%"></i></div>
         </div>
         <div class="brain-gauge-card">
-          <div class="lbl">RTX 5090 Residence</div>
+          <div class="lbl">${esc(shortGpuLabel(gpu.name))} Residence</div>
           <div class="val">${(gpu.agent_vram_gb || 0).toFixed(1)} GB</div>
           <div class="brain-gauge-bar"><i style="width:${vramPct}%"></i></div>
         </div>
